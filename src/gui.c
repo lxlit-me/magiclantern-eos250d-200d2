@@ -69,33 +69,6 @@ static int handle_buttons(struct event * event)
     ASSERT(event->type == 0)
 
     if (event->type != 0) return 1; // only handle events with type=0 (buttons)
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    int r_start = handle_common_events_startup(event);
-    extern int ml_started;
-    if (event->param != GMT_OLC_INFO_CHANGED)
-    {
-        extern int gui_state;
-        extern int dofpreview;
-        extern int gui_menu_shown(void);
-        stage2_log_fmt("[CP2-BTN] param=0x%x obj=0x%x arg=0x%x start=%d ml=%d gs=%d dof=%d menu=%d\n",
-            (unsigned)event->param, (unsigned)event->obj, (unsigned)event->arg,
-            r_start, ml_started, gui_state, dofpreview, gui_menu_shown());
-    }
-    if (r_start == 0) return 0;
-    if (!ml_started) return 1;
-
-    int r_feat = handle_common_events_by_feature(event);
-    if (event->param != GMT_OLC_INFO_CHANGED)
-    {
-        extern int gui_menu_shown(void);
-        stage2_log_fmt("[CP2-BTN] param=0x%x feat=%d menu_after=%d\n",
-            (unsigned)event->param, r_feat, gui_menu_shown());
-    }
-    if (r_feat == 0) return 0;
-
-    return 1;
-#else
     if (handle_common_events_startup(event) == 0) return 0;
     extern int ml_started;
     if (!ml_started) return 1;
@@ -105,7 +78,6 @@ static int handle_buttons(struct event * event)
     if (handle_common_events_by_feature(event) == 0) return 0;
 
     return 1;
-#endif
 }
 
 /** TODO: rename stuff in this structure, don't use camera names maybe?
@@ -139,23 +111,10 @@ void ml_gui_main_task()
     void* funcs[GMT_NFUNCS];
     memcpy(funcs, (void*)GMT_FUNCTABLE, 4*GMT_NFUNCS);
 
-#ifdef CONFIG_200D2
-    extern void stage2_log(const char *msg);
-    stage2_log("[CP2] ml_gui_main_task entry\n");
-#endif
-
     gui_init_end(); // no params?
 
     while(1)
     {
-#ifdef CONFIG_200D2
-        static int cp2_wait_logged = 0;
-        if (!cp2_wait_logged)
-        {
-            cp2_wait_logged = 1;
-            stage2_log("[CP2] before msg_queue_receive\n");
-        }
-#endif
         #if defined(CONFIG_550D) || defined(CONFIG_7D)
         msg_queue_receive(gui_main_struct.msg_queue_550d, &event, 0);
         gui_main_struct.counter_550d--;
@@ -175,24 +134,6 @@ void ml_gui_main_task()
         }
 
         index = event->type;
-
-#ifdef CONFIG_200D2
-        {
-            extern void stage2_log_fmt(const char *fmt, ...);
-            static int cp2_ev_count = 0;
-            int is_noise = (event->type == 0 && event->param == GMT_OLC_INFO_CHANGED);
-            if (!is_noise && (cp2_ev_count < 60 || event->param == BGMT_TRASH))
-            {
-                if (cp2_ev_count < 60)
-                {
-                    cp2_ev_count++;
-                }
-                stage2_log_fmt("[CP2-EV] type=0x%x param=0x%x obj=0x%x arg=0x%x magic_off=%d\n",
-                    (unsigned)event->type, (unsigned)event->param,
-                    (unsigned)event->obj, (unsigned)event->arg, magic_is_off());
-            }
-        }
-#endif
 
         if (!magic_is_off())
         {
@@ -226,14 +167,6 @@ void ml_gui_main_task()
         void(*f)(struct event *) = funcs[index];
         if (f != NULL)
         {
-#ifdef CONFIG_200D2
-            static int cp2_disp_logged = 0;
-            if (cp2_disp_logged < 3)
-            {
-                cp2_disp_logged++;
-                stage2_log("[CP2] before GMT_FUNCTABLE dispatch\n");
-            }
-#endif
             f(event);
         }
     }

@@ -1538,14 +1538,50 @@ extern int bv_auto;
     #define CONFIG_MOVIE_EXPO_OVERRIDE_DISABLE_SYNC_WITH_PROPS
 #endif
 
+#ifdef CONFIG_EXPO_CODE768
+static int expo_prop_to_raw(unsigned property, const uint32_t *buf, unsigned len)
+{
+    if (len != 2)
+        return 0;
+
+    const int16_t code = *(const int16_t *)buf;
+    switch (property)
+    {
+        case PROP_SHUTTER:
+        case PROP_SHUTTER_AUTO:
+            return CODE768_TO_RAW_TV(code);
+        case PROP_APERTURE:
+        case PROP_APERTURE_AUTO:
+            return CODE768_TO_RAW_AV(code);
+        default:
+            return 0;
+    }
+}
+
+static int iso_prop_to_raw(const uint32_t *buf, unsigned len)
+{
+    if (len < 2)
+        return 0;
+
+    /* On DIGIC 8/X, PROP_ISO stores Code768 Sv in the low 2 bytes (ISO 100 = 0x0F00, 0 = Auto). */
+    const int16_t code = *(const int16_t *)buf;
+    return CODE768_TO_RAW_SV(code);
+}
+#endif
+
 static int iso_ack = -1;
 PROP_HANDLER( PROP_ISO )
 {
-    if (!CONTROL_BV) lensinfo_set_iso(buf[0]);
+#ifdef CONFIG_EXPO_CODE768
+    int raw = iso_prop_to_raw(buf, len);
+#else
+    uint32_t raw = buf[0];
+#endif
+    if (!CONTROL_BV) lensinfo_set_iso(raw);
     #ifdef FEATURE_EXPO_OVERRIDE
     else if 
         (
-            buf[0] && !gui_menu_shown()
+            raw && !gui_menu_shown()
             #if defined(ISO_ADJUSTMENT_ACTIVE) || defined(CONFIG_MOVIE_EXPO_OVERRIDE_DISABLE_SYNC_WITH_PROPS)
             && ISO_ADJUSTMENT_ACTIVE
             #endif
@@ -1554,12 +1590,12 @@ PROP_HANDLER( PROP_ISO )
         /* when you adjust ISO from Canon menu, sync expo override too */
         /* this should work even on cameras without manual exposure control, since it's safeguarded by ISO_ADJUSTMENT_ACTIVE */
         /* (that's why ISO_ADJUSTMENT_ACTIVE is mandatory for cameras with CONFIG_NO_MANUAL_EXPOSURE_MOVIE, and optional on others) */
-        bv_set_rawiso(buf[0]);
+        bv_set_rawiso(raw);
     }
     bv_auto_update();
     #endif
     lens_display_set_dirty();
-    iso_ack = buf[0];
+    iso_ack = raw;
 }
 
 void iso_auto_restore_hack()
@@ -1600,28 +1636,33 @@ PROP_HANDLER( PROP_BV ) // camera-specific
 
 PROP_HANDLER( PROP_SHUTTER )
 {
+#ifdef CONFIG_EXPO_CODE768
+    int raw = expo_prop_to_raw(property, buf, len);
+#else
+    uint32_t raw = buf[0];
+#endif
     if (!CONTROL_BV) 
     {
         if (shooting_mode != SHOOTMODE_AV && shooting_mode != SHOOTMODE_P)
-            lensinfo_set_shutter(buf[0]);
+            lensinfo_set_shutter(raw);
     }
     #ifdef FEATURE_EXPO_OVERRIDE
-    else if (buf[0]  // sync expo override to Canon values
+    else if (raw  // sync expo override to Canon values
             #if !defined(CONFIG_100D) // any other cameras which need this ?
                                       // symptoms: http://www.magiclantern.fm/forum/index.php?topic=16040.msg187050#msg187050
-            && (ABS(buf[0] - lens_info.raw_shutter) > 3) // some cameras may attempt to round shutter value to 1/2 or 1/3 stops
+            && (ABS((int)raw - lens_info.raw_shutter) > 3) // some cameras may attempt to round shutter value to 1/2 or 1/3 stops
                                                        // especially when pressing half-shutter
             #endif
         #ifdef CONFIG_MOVIE_EXPO_OVERRIDE_DISABLE_SYNC_WITH_PROPS
         && !is_movie_mode()
         #endif
         #ifdef CONFIG_6D
-        && !(buf[0] == FASTEST_SHUTTER_SPEED_RAW )
+        && !(raw == FASTEST_SHUTTER_SPEED_RAW )
         #endif
 
         )
     {
-        bv_set_rawshutter(buf[0]);
+        bv_set_rawshutter(raw);
     }
     bv_auto_update();
     #endif
@@ -1630,19 +1671,24 @@ PROP_HANDLER( PROP_SHUTTER )
 
 PROP_HANDLER( PROP_APERTURE )
 {
+#ifdef CONFIG_EXPO_CODE768
+    int raw = expo_prop_to_raw(property, buf, len);
+#else
+    uint32_t raw = buf[0];
+#endif
     //~ NotifyBox(2000, "%x %x %x %x ", buf[0], CONTROL_BV, lens_info.raw_aperture_min, lens_info.raw_aperture_max);
     if (!CONTROL_BV)
     {
-        lensinfo_set_aperture(buf[0]);
+        lensinfo_set_aperture(raw);
     }
     #ifdef FEATURE_EXPO_OVERRIDE
-    else if (buf[0] && !gui_menu_shown()
+    else if (raw && !gui_menu_shown()
         #ifdef CONFIG_MOVIE_EXPO_OVERRIDE_DISABLE_SYNC_WITH_PROPS
         && !is_movie_mode()
         #endif
     )
     {
-        bv_set_rawaperture(COERCE(buf[0], lens_info.raw_aperture_min, lens_info.raw_aperture_max));
+        bv_set_rawaperture(COERCE((int)raw, lens_info.raw_aperture_min, lens_info.raw_aperture_max));
     }
     bv_auto_update();
     #endif
@@ -1653,19 +1699,28 @@ PROP_HANDLER( PROP_APERTURE_AUTO )
 {
     /* this gets updated in Tv mode (where PROP_APERTURE is not updated); same for P, Auto and so on */
     /* it becomes 0 when camera is no longer metering */
+#ifdef CONFIG_EXPO_CODE768
+    if (len != 2)
+        return;
+    int16_t raw_prop = *(const int16_t *)buf;
+    int raw = expo_prop_to_raw(property, buf, len);
+#else
+    uint32_t raw_prop = buf[0];
+    uint32_t raw = raw_prop;
+#endif
 
     if (shooting_mode == SHOOTMODE_M || shooting_mode == SHOOTMODE_AV)
     {
         /* in these modes, aperture is not automatic */
         /* however, this property sometimes becomes 0 in these modes as well, but this is not desired */
-        if (buf[0] == 0)
+        if (raw_prop == 0)
             return;
     }
 
     if (!CONTROL_BV)
     {
         /* expo override turned off? */
-        lensinfo_set_aperture(buf[0]);
+        lensinfo_set_aperture(raw);
     }
 
     lens_display_set_dirty();
@@ -1675,12 +1730,21 @@ PROP_HANDLER( PROP_SHUTTER_AUTO )
 {
     /* this gets updated in Av mode (where PROP_SHUTTER is not updated); same for P, Auto and so on */
     /* it becomes 0 when camera is no longer metering */
+#ifdef CONFIG_EXPO_CODE768
+    if (len != 2)
+        return;
+    int16_t raw_prop = *(const int16_t *)buf;
+    int raw = expo_prop_to_raw(property, buf, len);
+#else
+    uint32_t raw_prop = buf[0];
+    uint32_t raw = raw_prop;
+#endif
     
     if (shooting_mode == SHOOTMODE_M || shooting_mode == SHOOTMODE_TV)
     {
         /* in these modes, shutter is not automatic */
         /* however, this property sometimes becomes 0 in these modes as well, but this is not desired */
-        if (buf[0] == 0)
+        if (raw_prop == 0)
             return;
     }
     
@@ -1688,8 +1752,8 @@ PROP_HANDLER( PROP_SHUTTER_AUTO )
     {
         /* expo override turned off? */
         /* todo: double-check if it's still needed */
-        if (ABS(buf[0] - lens_info.raw_shutter) > 3) 
-            lensinfo_set_shutter(buf[0]);
+        if (ABS((int)raw - lens_info.raw_shutter) > 3) 
+            lensinfo_set_shutter(raw);
     }
     
     lens_display_set_dirty();
@@ -1722,7 +1786,7 @@ PROP_HANDLER(PROP_WBS_BA)
 
 PROP_HANDLER( PROP_WB_KELVIN_LV )
 {
-    const uint32_t value = *(uint32_t *) buf;
+    const uint32_t value = (len == 2) ? *(const uint16_t *)buf : *(const uint32_t *)buf;
     lens_info.kelvin = value;
 }
 
@@ -1791,8 +1855,23 @@ lens_set_kelvin(int k)
         }
     }
 
+#ifdef CONFIG_EXPO_CODE768
+    if (prop_get_prop_len(PROP_WB_MODE_LV) == 4)
+        prop_request_change(PROP_WB_MODE_LV, &mode, 4);
+    uint32_t wb_kelvin_lv_len = prop_get_prop_len(PROP_WB_KELVIN_LV);
+    if (wb_kelvin_lv_len == 2)
+    {
+        uint16_t k16 = k;
+        prop_request_change(PROP_WB_KELVIN_LV, &k16, 2);
+    }
+    else if (wb_kelvin_lv_len == 4)
+    {
+        prop_request_change(PROP_WB_KELVIN_LV, &k, 4);
+    }
+#else
     prop_request_change(PROP_WB_MODE_LV, &mode, 4);
     prop_request_change(PROP_WB_KELVIN_LV, &k, 4);
+#endif
     prop_request_change(PROP_WB_MODE_PH, &mode, 4);
     prop_request_change(PROP_WB_KELVIN_PH, &k, 4);
     msleep(20);
@@ -1810,7 +1889,20 @@ lens_set_kelvin_value_only(int k)
         msleep(10);
     }
 
+#ifdef CONFIG_EXPO_CODE768
+    uint32_t wb_kelvin_lv_len = prop_get_prop_len(PROP_WB_KELVIN_LV);
+    if (wb_kelvin_lv_len == 2)
+    {
+        uint16_t k16 = k;
+        prop_request_change(PROP_WB_KELVIN_LV, &k16, 2);
+    }
+    else if (wb_kelvin_lv_len == 4)
+    {
+        prop_request_change(PROP_WB_KELVIN_LV, &k, 4);
+    }
+#else
     prop_request_change(PROP_WB_KELVIN_LV, &k, 4);
+#endif
     prop_request_change(PROP_WB_KELVIN_PH, &k, 4);
     msleep(10);
 }
@@ -1961,8 +2053,25 @@ PROP_HANDLER( PROP_LENS_DYNAMIC_DATA )
     // This can be used to fake PROP_AF_MODE. Works only on lenses with physical AF/MF switch.
     //af_mode = (_dynamic->st2 & 0x80) ? AF_MODE_MANUAL_FOCUS : AF_MODE_ONE_SHOT; // true -> MF, false -> AF
 
+#ifdef CONFIG_EXPO_CODE768
+    /* AVO / AVMAX are signed Code768 (0xDF00 = invalid/unset); ML 1/8 EV raw codes fit in uint8_t */
+    if ((int16_t)_dynamic->AVO != (int16_t)0xDF00
+        && (int16_t)_dynamic->AVMAX != (int16_t)0xDF00
+        && (int16_t)_dynamic->AVMAX >= (int16_t)_dynamic->AVO)
+    {
+        lens_info.raw_aperture_min = COERCE(CODE768_TO_RAW_AV((int16_t)_dynamic->AVO), 8, 255);
+        lens_info.raw_aperture_max = COERCE(CODE768_TO_RAW_AV((int16_t)_dynamic->AVMAX), 8, 255);
+        if (lens_info.raw_aperture
+            && (lens_info.raw_aperture < lens_info.raw_aperture_min
+                || lens_info.raw_aperture > lens_info.raw_aperture_max))
+        {
+            int raw = COERCE(lens_info.raw_aperture, lens_info.raw_aperture_min, lens_info.raw_aperture_max);
+            lensinfo_set_aperture(raw);
+        }
+    }
+#endif
     /*
-    // Disabled for now. Requires lens_info rewrite due to storage size change
+    // Disabled for non-Code768 DIGIC8+: Requires lens_info rewrite due to storage size change
     lens_info.raw_aperture_min = _dynamic->AVO;
     lens_info.raw_aperture_max = _dynamic->AVMAX;
     if (lens_info.raw_aperture < lens_info.raw_aperture_min || lens_info.raw_aperture > lens_info.raw_aperture_max)
@@ -2267,18 +2376,8 @@ static struct menu_entry lens_info_menus[] = {
 void
 crop_factor_menu_init()
 {
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    stage2_log_fmt("[CP2-DBG] crop_factor enter\n");
-#endif
     menu_add("Prefs", tweak_menus, COUNT(tweak_menus));
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] crop_factor post tweak_menus\n");
-#endif
     menu_add("Debug", lens_info_menus, COUNT(lens_info_menus));
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] crop_factor post lens_info_menus\n");
-#endif
 
     /* hack: lens name is usually long */
     /* force all submenu values to the left to maintain a nice layout */
@@ -2340,8 +2439,14 @@ static int prop_set_rawaperture(unsigned aperture)
     }
 
     lens_wait_readytotakepic(64);
-    aperture = COERCE(aperture, lens_info.raw_aperture_min, lens_info.raw_aperture_max);
+    if (lens_info.raw_aperture_min && lens_info.raw_aperture_max)
+        aperture = COERCE(aperture, lens_info.raw_aperture_min, lens_info.raw_aperture_max);
+#ifdef CONFIG_EXPO_CODE768
+    int16_t code = RAW_AV_TO_CODE768(aperture);
+    prop_request_change_wait(PROP_APERTURE, &code, sizeof(code), 200);
+#else
     prop_request_change_wait(PROP_APERTURE, &aperture, 4, 200);
+#endif
     return lens_info.raw_aperture == aperture;
 }
 
@@ -2385,6 +2490,19 @@ static int prop_set_rawshutter(unsigned shutter)
     lens_wait_readytotakepic(64);
 
     int s0 = shutter;
+#ifdef CONFIG_EXPO_CODE768
+    int16_t code = RAW_TV_TO_CODE768(shutter);
+    prop_request_change_wait( PROP_SHUTTER, &code, sizeof(code), 100);
+    
+    if (lens_info.raw_shutter != s0 && !(CONTROL_BV && lv))
+    {
+        /* no confirmation? try set shutter 2 stops away from final value, and back */
+        int sx = shutter > 128 ? shutter - 16 : shutter + 16;
+        int16_t sx_code = RAW_TV_TO_CODE768(sx);
+        prop_request_change_wait( PROP_SHUTTER, &sx_code, sizeof(sx_code), 100);
+        prop_request_change_wait( PROP_SHUTTER, &code, sizeof(code), 100);
+    }
+#else
     prop_request_change_wait( PROP_SHUTTER, &shutter, 4, 100);
     
     if (lens_info.raw_shutter != s0 && !(CONTROL_BV && lv))
@@ -2394,6 +2512,7 @@ static int prop_set_rawshutter(unsigned shutter)
         prop_request_change_wait( PROP_SHUTTER, &sx, 4, 100);
         prop_request_change_wait( PROP_SHUTTER, &shutter, 4, 100);
     }
+#endif
     
     return lens_info.raw_shutter == s0;
 }
@@ -2409,6 +2528,21 @@ static int prop_set_rawshutter_approx(unsigned shutter)
      * 
      * Let's first see what Canon firmware gives us.
      */
+#ifdef CONFIG_EXPO_CODE768
+    int16_t code = RAW_TV_TO_CODE768(shutter);
+    prop_request_change_wait( PROP_SHUTTER, &code, sizeof(code), 100);
+    int delta = (int)lens_info.raw_shutter - (int)shutter;
+    
+    if (ABS(delta) == 2)
+    {
+        /* if we get a rounding error of 2, try altering the shutter speed by one;
+         * it will most likely get it right this time */
+        shutter -= SGN(delta);
+        code = RAW_TV_TO_CODE768(shutter);
+        prop_request_change_wait( PROP_SHUTTER, &code, sizeof(code), 100);
+        delta = (int)lens_info.raw_shutter - (int)shutter;
+    }
+#else
     prop_request_change_wait( PROP_SHUTTER, &shutter, 4, 100);
     int delta = (int)lens_info.raw_shutter - (int)shutter;
     
@@ -2420,6 +2554,7 @@ static int prop_set_rawshutter_approx(unsigned shutter)
         prop_request_change_wait( PROP_SHUTTER, &shutter, 4, 100);
         delta = (int)lens_info.raw_shutter - (int)shutter;
     }
+#endif
     
     return ABS(delta) <= 1;
 }
@@ -2428,7 +2563,12 @@ static int prop_set_rawiso(unsigned iso)
 {
     lens_wait_readytotakepic(64);
     if (iso) iso = COERCE(iso, MIN_ISO, MAX_ISO); // ISO 100-25600
+#ifdef CONFIG_EXPO_CODE768
+    int32_t code = RAW_SV_TO_CODE768(iso);
+    prop_request_change_wait( PROP_ISO, &code, sizeof(code), 100);
+#else
     prop_request_change_wait( PROP_ISO, &iso, 4, 100);
+#endif
     return lens_info.raw_iso == iso;
 }
 

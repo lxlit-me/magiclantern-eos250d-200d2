@@ -126,3 +126,8 @@ THUMB_FN(0xE028D150, refreshVrmsSurface)      /* "refreshVrmsSurface %d %d" */
 THUMB_FN(0xE03133DA, RENDERER_InitializeScreen) /* "RENDERER_InitializeScreen %#x, %d, %#x" */
 DATA_PTR(    0xFA6C, _rgb_vram_info)          /* [0xfa5c + 0x10] set in RENDERER_InitializeScreen */
 DATA_PTR(       0x0, LCD_Palette)             /* Unused on DIGIC 8 FEATURE_VRAM_RGBA */
+
+/** Properties (Property::PropertyMgr.c, verified via GUI_RegisterPropertySlave & ROM callers) **/
+THUMB_FN(0xE05DC66A, prop_register_slave)     /* called at 0xe075c4c2 ("GUI_RegisterPropertySlave"); 5 args */
+THUMB_FN(0xE05DCBFC, _prop_cleanup)           /* tail-called at 0xe075c4a4 & 0xE00AB866; (token, prop) */
+THUMB_FN(0xE05DC738, _prop_request_change)    /* +0xCE from prop_register_slave; msg=6; verified via ROM bl callers */

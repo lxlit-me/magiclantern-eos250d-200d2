@@ -565,4 +565,24 @@ int job_state_ready_to_take_pic();
 /* force an update of PROP_LV_LENS outside LiveView */
 void _prop_lv_lens_request_update();
 
+/* DIGIC 8/X signed Code768 exposure units (768 units/stop, int16_t) to/from ML 1/8 EV raw units */
+#ifdef CONFIG_EXPO_CODE768
+static inline int code768_to_raw_steps(int code)
+{
+    return code >= 0 ? (code + 48) / 96 : -((48 - code) / 96);
+}
+static inline int raw_steps_to_code768(int steps)
+{
+    int stop = steps >= 0 ? steps / 8 : -((7 - steps) / 8);
+    int frac = steps - stop * 8;
+    return stop * 768 + (frac == 3 ? 256 : frac == 5 ? 512 : frac * 96);
+}
+#define CODE768_TO_RAW_TV(code) (56 + code768_to_raw_steps(code))
+#define CODE768_TO_RAW_AV(code) (8 + code768_to_raw_steps(code))
+#define CODE768_TO_RAW_SV(code) ((code) ? (32 + code768_to_raw_steps(code)) : 0)
+#define RAW_TV_TO_CODE768(raw)  raw_steps_to_code768((int)(raw) - 56)
+#define RAW_AV_TO_CODE768(raw)  raw_steps_to_code768((int)(raw) - 8)
+#define RAW_SV_TO_CODE768(raw)  ((raw) ? raw_steps_to_code768((int)(raw) - 32) : 0)
+#endif
+
 #endif /* _lens_h_ */

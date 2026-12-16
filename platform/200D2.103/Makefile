@@ -33,4 +33,6 @@ include ../Makefile
 autoexec.bin: $(BUILD_DIR)/autoexec.bin
 	$(CP) $< $@
 
-.DEFAULT_GOAL := autoexec.bin
+all: autoexec.bin $(BUILD_DIR)/$(ML_MODULES_SYM_NAME)
+
+.DEFAULT_GOAL := all

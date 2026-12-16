@@ -22,4 +22,7 @@
 
 /** Stage 1 intentionally keeps Ximr GUI, LiveView, EDMAC, SGI/RPC, and state object hooks disabled */
 
+/** DIGIC 8 uses signed Code768 exposure units (768 units/stop) for Tv/Av (2B) and ISO (4B) */
+#define CONFIG_EXPO_CODE768
+
 #endif /* _PLATFORM_INTERNALS_H_ */

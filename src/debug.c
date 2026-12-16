@@ -1831,42 +1831,20 @@ static void HijackFormatDialogBox_main()
 
 void debug_menu_init()
 {
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    stage2_log_fmt("[CP2-DBG] enter debug_menu_init\n");
-#endif
     #ifdef FEATURE_LV_DISPLAY_PRESETS
     extern struct menu_entry livev_cfg_menus[];
     menu_add( "Prefs", livev_cfg_menus,  1);
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] post livev_cfg\n");
-#endif
     #endif
 
     crop_factor_menu_init();
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] post crop_factor\n");
-#endif
     customize_menu_init();
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] post customize\n");
-#endif
     menu_add( "Debug", debug_menus, COUNT(debug_menus) );
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] post debug_menus\n");
-#endif
     
     #ifdef FEATURE_SHOW_FREE_MEMORY
     mem_menu_init();
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] post mem_menu\n");
-#endif
     #endif
     
     movie_tweak_menu_init();
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] exit debug_menu_init\n");
-#endif
 }
 
 static MENU_SELECT_FUNC(gui_events_toggle)

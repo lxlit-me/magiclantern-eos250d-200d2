@@ -52,7 +52,8 @@ void redraw(void)
 void draw_histogram_and_waveform(int allow_play) { (void)allow_play; }
 int audio_meters_are_drawn(void) { return 0; }
 
-/* Stage 2 diagnostic logger: appends checkpoints safely to B:/STAGE2.LOG */
+#ifdef CONFIG_STAGE2_LOG
+/* Stage 2 diagnostic logger (disabled by default in Stage 3+ for zero SD I/O lag) */
 #include <stdarg.h>
 #include <string.h>
 #include "fio-ml.h"
@@ -177,3 +178,4 @@ void stage2_log_fmt(const char *fmt, ...)
     tmp[sizeof(tmp) - 1] = '\0';
     stage2_log(tmp);
 }
+#endif /* CONFIG_STAGE2_LOG */

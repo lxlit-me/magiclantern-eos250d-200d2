@@ -61,40 +61,24 @@ void _compositor_force_redraw()
 
 struct MARV *_compositor_create_layer(uint32_t bmp_w, uint32_t bmp_h)
 {
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    extern int GetFreeMemForMalloc();
-    extern int GetFreeMemForAllocateMemory();
-    extern int GetSizeOfMaxRegion(int *max_region);
-    stage2_log_fmt("[CP3-XCM] create_layer enter w=%u h=%u\n",
-        (unsigned)bmp_w, (unsigned)bmp_h);
-#endif
     // buffer for MARV structure
     struct MARV* pNewLayer = malloc(sizeof(struct MARV));
-#ifdef CONFIG_200D2
-    int sys_max = 0;
-    if (GetSizeOfMaxRegion(&sys_max) != 0) sys_max = 0;
-    stage2_log_fmt("[CP3-XCM] marv=0x%x malloc_free=%d sys_free=%d sys_max=%d\n",
-        (unsigned)pNewLayer, GetFreeMemForMalloc(), GetFreeMemForAllocateMemory(), sys_max);
-#endif
     if(pNewLayer == NULL) return NULL;
     
     // buffer for layer data, +0x100 for alignment
     size_t buf_sz = (BMP_VRAM_SIZE * 4) + 0x100;
 #ifdef CONFIG_200D2
     /* _AllocateMemory asserts/halts inside ROM while mem_sem is held if a >max_region alloc fails */
+    extern int GetSizeOfMaxRegion(int *max_region);
+    int sys_max = 0;
+    if (GetSizeOfMaxRegion(&sys_max) != 0) sys_max = 0;
     if (sys_max < (int)(buf_sz + 0x40000))
     {
-        stage2_log_fmt("[CP3-XCM] skip buf_sz=%u (sys_max=%d) -> fallback layer 0\n",
-            (unsigned)buf_sz, sys_max);
         free(pNewLayer);
         return NULL;
     }
 #endif
     uint8_t* pBitmapData = malloc(buf_sz);
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP3-XCM] pBitmapData=0x%x\n", (unsigned)pBitmapData);
-#endif
     if(pBitmapData == NULL) {
         free(pNewLayer); // cleanup
         return NULL;
@@ -200,12 +184,6 @@ extern uint32_t XOC_SetLayerEnable(int p1, int p2, uint layer, int p4);
  */
 int compositor_layer_setup()
 {
-#ifdef CONFIG_200D2
-    extern void stage2_log(const char *msg);
-    extern void stage2_log_hex(const char *prefix, uint32_t val);
-    stage2_log("[CP3] compositor_layer_setup entry\n");
-    stage2_log_hex("[CP3] _pXCM=", (uint32_t)_pXCM);
-#endif
 #ifdef CONFIG_COMPOSITOR_XCM
     if (_pXCM == NULL || !DISPLAY_IS_ON)
     {
@@ -227,9 +205,6 @@ int compositor_layer_setup()
     }
 
     DryosDebugMsg(0, 15, "Found %d layers", newLayerID);
-#ifdef CONFIG_200D2
-    stage2_log_hex("[CP3] compositor newLayerID=", (uint32_t)newLayerID);
-#endif
     if(newLayerID >= XIMR_MAX_LAYERS)
     {
         DryosDebugMsg(0, 15, "Too many layers: %d/%d, aborting!",
@@ -243,18 +218,7 @@ int compositor_layer_setup()
 
     // create layer
     pNewLayer = _compositor_create_layer(bmp_w, bmp_h);
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    stage2_log_fmt("[CP3-XCM] create_layer(%u,%u)=0x%x\n",
-        (unsigned)bmp_w, (unsigned)bmp_h, (unsigned)pNewLayer);
-#endif
     if(pNewLayer == NULL){
-#ifdef CONFIG_200D2
-        extern int GetFreeMemForMalloc();
-        extern int GetFreeMemForAllocateMemory();
-        stage2_log_fmt("[CP3-XCM] layer alloc failed malloc_free=%d sysmem_free=%d\n",
-            GetFreeMemForMalloc(), GetFreeMemForAllocateMemory());
-#endif
         DryosDebugMsg(0, 15, "Failed to create a new layer. Falling back to _rgb_vram_info");
         return 1;
     }
@@ -277,17 +241,10 @@ int compositor_layer_setup()
 #ifdef CONFIG_200D2
     extern uint32_t XCM_MakeContext(void *pXCM);
     extern struct semaphore *winsys_sem;
-    uint32_t xoc_ptr = *(volatile uint32_t *)0xA0B5C;
-    uint32_t xoc_mask_before = xoc_ptr ? *(volatile uint32_t *)(xoc_ptr + 4) : 0;
     int sem_rc = winsys_sem ? take_semaphore(winsys_sem, 500) : 0;
-    stage2_log_fmt("[CP3-XCM] pre MakeContext winsys_sem=0x%x sem_rc=%d\n",
-        (unsigned)winsys_sem, sem_rc);
     XOC_SetLayerEnable(0, 0, newLayerID, 1);
-    uint32_t mk_rc = XCM_MakeContext(_pXCM);
+    XCM_MakeContext(_pXCM);
     if (winsys_sem && sem_rc == 0) give_semaphore(winsys_sem);
-    uint32_t xoc_mask_after = xoc_ptr ? *(volatile uint32_t *)(xoc_ptr + 4) : 0;
-    stage2_log_fmt("[CP3-XCM] MakeContext rc=%u xoc=0x%x mask=0x%x->0x%x layer=%d\n",
-        mk_rc, xoc_ptr, xoc_mask_before, xoc_mask_after, newLayerID);
 #endif
 #endif // CONFIG_COMPOSITOR_XCM_V2
 

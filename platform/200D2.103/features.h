@@ -15,10 +15,16 @@
 
 #define CONFIG_IMAGE_CAPTURE_NOT_WORKING
 
-/* Stage 2: keep property writes, EDMAC/RAW, LiveView, and state objects disabled */
+/* Stage 4: enable controlled property writes (strictly filtered by prop_write_allow[])
+ * and core Expo menu entries (ISO, Shutter, Aperture, White Balance Kelvin);
+ * keep EDMAC/RAW, LiveView, audio, zebra, and state objects disabled */
+#define CONFIG_PROP_REQUEST_CHANGE
+#define FEATURE_WHITE_BALANCE
+#define FEATURE_EXPO_ISO
+#define FEATURE_EXPO_SHUTTER
+#define FEATURE_EXPO_APERTURE
 #undef CONFIG_HELLO_WORLD
 #undef CONFIG_ADDITIONAL_VERSION
-#undef CONFIG_PROP_REQUEST_CHANGE
 #undef CONFIG_CRASH_LOG
 #undef CONFIG_AUTOBACKUP_ROM
 #undef CONFIG_EDMAC_MEMCPY

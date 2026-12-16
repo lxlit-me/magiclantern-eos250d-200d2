@@ -689,6 +689,7 @@ void prop_request_change( unsigned property, const void* addr, size_t len );
 // int prop_get_value( unsigned property, void** addr, size_t* len );
 
 int prop_request_change_wait(unsigned property, const void* addr, size_t len, int timeout);
+uint32_t prop_get_prop_len(uint32_t property);
 
 extern void
 prop_deliver(

@@ -257,7 +257,7 @@ int _get_prop_len(int prop)
 }*/
 
 /* return cached length of property */
-static uint32_t prop_get_prop_len(uint32_t property)
+uint32_t prop_get_prop_len(uint32_t property)
 {
     for (int entry = 0; entry < actual_num_handlers; entry++)
     {

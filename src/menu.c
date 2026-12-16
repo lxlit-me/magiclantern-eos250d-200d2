@@ -5508,10 +5508,6 @@ menu_init( void )
     menus = NULL;
     menu_sem = create_named_semaphore("menus", SEM_CREATE_UNLOCKED);
     gui_sem = create_named_semaphore("gui", SEM_CREATE_LOCKED);
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    stage2_log_fmt("[CP2-MENU] menu_init gui_sem=0x%x\n", (unsigned)gui_sem);
-#endif
     DryosDebugMsg(0, 15, "created gui_sem in menu_init()");
     menu_redraw_sem = create_named_semaphore("menu_r", SEM_CREATE_UNLOCKED);
 
@@ -5697,10 +5693,6 @@ static void menu_open()
         menu_zebras_mirror_dirty = 1;
 
     piggyback_canon_menu();
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    stage2_log_fmt("[CP2-MENU] menu_open post piggyback guimode=0x%x\n", (unsigned)CURRENT_GUI_MODE);
-#endif
     canon_gui_disable_front_buffer(0);
     if (lv && EXT_MONITOR_CONNECTED)
         clrscr();
@@ -5709,9 +5701,6 @@ static void menu_open()
     CancelDateTimer();
 #endif
     menu_redraw_full();
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-MENU] menu_open post menu_redraw_full refresh=%d\n", (int)ml_refresh_display_needed);
-#endif
 }
 
 static void menu_close() 
@@ -5764,20 +5753,10 @@ static void
 menu_task( void* unused )
 {
     extern int ml_started;
-#ifdef CONFIG_200D2
-    extern void stage2_log_fmt(const char *fmt, ...);
-    stage2_log_fmt("[CP2-MENU] menu_task entry ml_started=%d\n", ml_started);
-#endif
     while (!ml_started)
         msleep(100);
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-DBG] post ml_started wait ml_started=%d\n", ml_started);
-#endif
     
     debug_menu_init();
-#ifdef CONFIG_200D2
-    stage2_log_fmt("[CP2-MENU] menu_task post debug_menu_init gui_sem=0x%x\n", (unsigned)gui_sem);
-#endif
     
     int initial_mode = 0; // shooting mode when menu was opened (if changed, menu should close)
     
@@ -5798,23 +5777,8 @@ menu_task( void* unused )
 
         int rc = take_semaphore( gui_sem, dt );
 
-#ifdef CONFIG_200D2
-        {
-            static int cp2_menu_polls = 0;
-            if (rc == 0 || cp2_menu_polls < 2)
-            {
-                if (rc != 0) cp2_menu_polls++;
-                stage2_log_fmt("[CP2-MENU] take_semaphore rc=%d dt=%d menu_shown=%d\n", rc, dt, menu_shown);
-            }
-        }
-#endif
-
         if( rc == 0 )
         {
-#ifdef CONFIG_200D2
-            extern void stage2_log_fmt(const char *fmt, ...);
-            stage2_log_fmt("[CP2-MENU] menu_task woke menu_shown=%d\n", menu_shown);
-#endif
             /* menu toggle request */
             if (menu_shown)
             {
@@ -5825,9 +5789,6 @@ menu_task( void* unused )
                 menu_open();
                 initial_mode = shooting_mode;
             }
-#ifdef CONFIG_200D2
-            stage2_log_fmt("[CP2-MENU] menu_task toggled menu_shown=%d refresh=%d\n", menu_shown, (int)ml_refresh_display_needed);
-#endif
         }
         else
         {
@@ -6398,20 +6359,9 @@ int handle_ml_menu_erase(struct event *event)
         int gui_state = GUISTATE_IDLE;
         #endif
 
-#ifdef CONFIG_200D2
-        extern void stage2_log_fmt(const char *fmt, ...);
-        stage2_log_fmt("[CP2-ERASE] BGMT_TRASH gs=%d shown=%d warn=%d dof=%d\n",
-            gui_state, gui_menu_shown(), beta_should_warn(), dofpreview);
-#endif
-
         if (gui_state == GUISTATE_IDLE || (gui_menu_shown() && !beta_should_warn()))
         {
-            int g_rc = give_semaphore( gui_sem );
-#ifdef CONFIG_200D2
-            stage2_log_fmt("[CP2-ERASE] give_semaphore rc=%d\n", g_rc);
-#else
-            (void)g_rc;
-#endif
+            give_semaphore( gui_sem );
             return 0;
         }
     }

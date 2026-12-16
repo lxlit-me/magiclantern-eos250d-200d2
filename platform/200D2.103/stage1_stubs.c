@@ -46,11 +46,8 @@ void *GetNextMemoryChunk(void *s, void *c) { (void)s; (void)c; return 0; }
 uint32_t GetMemoryAddressOfMemoryChunk(void *c) { (void)c; return 0; }
 int ConcatMemorySuite(void *dst, void *src) { (void)dst; (void)src; return -1; }
 
-/* Safe read-only / denied property & Stage 3+ dialog stubs */
+/* Safe Stage 3+ dialog placeholders (property write stub now resolved via ROM stubs.S) */
 void dialog_set_property_str(void *d, int p, const char *s) { (void)d; (void)p; (void)s; }
-void _prop_cleanup(void *a, void *b) { (void)a; (void)b; }
-void prop_register_slave(unsigned *props, int count, void *h1, void *h2, void *h3) { (void)props; (void)count; (void)h1; (void)h2; (void)h3; }
-int _prop_request_change(unsigned p, const void *d, size_t len) { (void)p; (void)d; (void)len; return 0; }
 void PlayMovieGuideApp_handler(void) {}
 void GUI_SetImgComposition(int a) { (void)a; }
 
@@ -67,7 +64,11 @@ void LoadCalendarFromRTC(void *tm)
     if (tm) memset(tm, 0, 36);
 }
 
-/* Stage 2 no-ops for disabled zebra / audio / engio / lvinfo subsystems */
+/* Stage 2/4 no-ops for disabled zebra / audio / engio / screenshot / lvinfo subsystems */
+int bv_auto = 0;
+void get_spot_yuv(int dxb, int *Y, int *U, int *V) { (void)dxb; if (Y) *Y = 0; if (U) *U = 0; if (V) *V = 0; }
+void peaking_benchmark(void) {}
+int take_screenshot(char *filename, uint32_t mode) { (void)filename; (void)mode; return 0; }
 void bvram_mirror_init(void) {}
 uint8_t *get_bvram_mirror(void) { return 0; }
 void crop_set_dirty(int a) { (void)a; }

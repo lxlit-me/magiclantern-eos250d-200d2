@@ -276,32 +276,16 @@ void refresh_yuv_from_rgb(void)
     extern uint32_t XCM_MakeContext(void *pXCM);
     extern uint32_t XOC_SetLayerEnable(int p1, int p2, uint32_t layer, int enable);
     extern int _rgb_vram_layer_id;
-    extern void stage2_log_fmt(const char *fmt, ...);
     if (_pXCM && _rgb_vram_layer_id != 0)
     {
         uint32_t xoc_ptr = *(volatile uint32_t *)0xA0B5C;
         if (xoc_ptr && ((*(volatile uint32_t *)(xoc_ptr + 4) & (1u << _rgb_vram_layer_id)) == 0))
         {
             XOC_SetLayerEnable(0, 0, _rgb_vram_layer_id, 1);
-            uint32_t mk_rc = XCM_MakeContext(_pXCM);
-            stage2_log_fmt("[CP3-XCM] re-enabled layer=%d mk_rc=%u mask=0x%x\n",
-                _rgb_vram_layer_id, mk_rc, *(volatile uint32_t *)(xoc_ptr + 4));
+            XCM_MakeContext(_pXCM);
         }
     }
-    int ximr_rc = XimrExe((void *)XIMR_CONTEXT);
-    extern int gui_menu_shown(void);
-    static int cp3_refresh_logs = 0;
-    if (gui_menu_shown() || cp3_refresh_logs < 5)
-    {
-        if (cp3_refresh_logs < 25)
-        {
-            cp3_refresh_logs++;
-            uint32_t xoc_ptr = *(volatile uint32_t *)0xA0B5C;
-            uint32_t xoc_mask = xoc_ptr ? *(volatile uint32_t *)(xoc_ptr + 4) : 0;
-            stage2_log_fmt("[CP3-XCM] XimrExe rc=%d layer=%d rgb=0x%x ctx=0x%x mask=0x%x shown=%d\n",
-                ximr_rc, _rgb_vram_layer_id, (unsigned)rgb_vram_info, (unsigned)XIMR_CONTEXT, xoc_mask, gui_menu_shown());
-        }
-    }
+    XimrExe((void *)XIMR_CONTEXT);
     give_semaphore(winsys_sem);
 #else
     XimrExe((void *)XIMR_CONTEXT);
@@ -346,9 +330,6 @@ void refresh_yuv_from_rgb_task(void *unused)
                 }
                 else if (rgb_vram_info != NULL)
                 {
-                    extern void stage2_log_fmt(const char *fmt, ...);
-                    stage2_log_fmt("[CP3-XCM] using Canon layer 0 fallback rgb=0x%x\n",
-                        (unsigned)rgb_vram_info);
                     layer_ready = 1;
                 }
                 #else
@@ -1557,10 +1538,6 @@ void *bmp_lock = NULL;
 
 static void bmp_init(void* unused)
 {
-#ifdef CONFIG_200D2
-    extern void stage2_log(const char *msg);
-    stage2_log("[CP3] bmp_init entry\n");
-#endif
     bmp_lock = CreateRecursiveLock(NULL);
     ASSERT(bmp_lock)
     bvram_mirror_init();

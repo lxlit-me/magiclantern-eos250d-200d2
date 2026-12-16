@@ -214,13 +214,9 @@ static void startup_warning(char* msg)
 void _find_ml_card()
 {
 #ifdef CONFIG_200D2
-    extern void stage2_log(const char *msg);
-    extern void stage2_log_hex(const char *prefix, uint32_t val);
-    stage2_log("[CP1b] _find_ml_card entry\n");
     /* 200D2 only has an SD slot at B:/ (no CF slot at A:/) */
     int ml_cf = 0;
     int ml_sd = is_dir("B:/ML");
-    stage2_log_hex("[CP1b] _find_ml_card is_dir(B:/ML)=", (uint32_t)ml_sd);
 #else
     int ml_cf = is_dir("A:/ML");
     int ml_sd = is_dir("B:/ML");
