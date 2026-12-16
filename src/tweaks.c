@@ -123,7 +123,12 @@ int get_expsim()
         return 2;
     }
 #endif
+#if defined(CONFIG_200D2)
+    /* On 200D2 (FW 1.0.3), PROP_LIVE_VIEW_VIEWTYPE (0x80000034) is 3 when ExpSim is active */
+    if (_expsim == 3) return 1;
+#else
     if (_expsim == 3) return 0; /* on 5D3, this means "off" and 0 means "when pressing DOF" */
+#endif
     return _expsim;
 }
 #ifdef CONFIG_EXPSIM
@@ -190,11 +195,13 @@ static MENU_UPDATE_FUNC(expsim_display)
         MENU_SET_ICON(MNI_DICE, 0);
         #endif
     }
+#if !defined(CONFIG_200D2)
     else if (_expsim == 3)
     {
         MENU_SET_VALUE("OFF");
         MENU_SET_ICON(MNI_OFF, 0);
     }
+#endif
     else
     {
         if (CONTROL_BV)

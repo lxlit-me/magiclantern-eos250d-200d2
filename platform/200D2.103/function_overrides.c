@@ -22,34 +22,7 @@ void GUI_Control(int bgmt_code, int obj, int arg, int unknown)
     gui_enqueue_message(0, (uint32_t)bgmt_code, (uint32_t)obj, (uint32_t)arg);
 }
 
-/* Stage 2 minimal redraw hooks (ML_ZEBRA_OBJ=n, ML_AUDIO_OBJ=n) */
-#include "gui-common.h"
-extern int ml_started;
-extern int gui_menu_shown(void);
-extern void menu_redraw(void);
-extern void clrscr(void);
-extern void fake_simple_button(int btn);
-
-void _redraw_do(void)
-{
-    if (!ml_started)
-    {
-        return;
-    }
-    if (gui_menu_shown())
-    {
-        menu_redraw();
-        return;
-    }
-    clrscr();
-}
-
-void redraw(void)
-{
-    fake_simple_button(MLEV_REDRAW);
-}
-
-void draw_histogram_and_waveform(int allow_play) { (void)allow_play; }
+/* Audio stub while ML_AUDIO_OBJ=n (_redraw_do/redraw/draw_histogram_and_waveform come from src/zebra.c) */
 int audio_meters_are_drawn(void) { return 0; }
 
 #ifdef CONFIG_STAGE2_LOG

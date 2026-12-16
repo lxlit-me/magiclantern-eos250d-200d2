@@ -15,21 +15,27 @@
 
 #define CONFIG_IMAGE_CAPTURE_NOT_WORKING
 
-/* Stage 4: enable controlled property writes (strictly filtered by prop_write_allow[])
- * and core Expo menu entries (ISO, Shutter, Aperture, White Balance Kelvin);
- * keep EDMAC/RAW, LiveView, audio, zebra, and state objects disabled */
+/* Stage 5: LiveView YUV422 overlays + controlled property writes;
+ * keep EDMAC, MVR recording hooks, audio, and RAW modules disabled */
 #define CONFIG_PROP_REQUEST_CHANGE
 #define FEATURE_WHITE_BALANCE
 #define FEATURE_EXPO_ISO
 #define FEATURE_EXPO_SHUTTER
 #define FEATURE_EXPO_APERTURE
+
+#define FEATURE_GLOBAL_DRAW
+#define FEATURE_ZEBRA
+#define FEATURE_FOCUS_PEAK
+#define FEATURE_HISTOGRAM
+#define FEATURE_SPOTMETER
+#define FEATURE_CROPMARKS
+#define FEATURE_FALSE_COLOR
+
 #undef CONFIG_HELLO_WORLD
 #undef CONFIG_ADDITIONAL_VERSION
 #undef CONFIG_CRASH_LOG
 #undef CONFIG_AUTOBACKUP_ROM
 #undef CONFIG_EDMAC_MEMCPY
 #undef CONFIG_STATE_OBJECT_HOOKS
-#undef CONFIG_LIVEVIEW
 #undef CONFIG_AUDIO_CONTROLS
-#undef CONFIG_ZEBRA
 #undef CONFIG_VECTORSCOPE

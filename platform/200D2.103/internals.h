@@ -20,7 +20,8 @@
 #define CONFIG_TASK_ATTR_STRUCT_V5
 #define CONFIG_MALLOC_STRUCT_V2
 
-/** Stage 1 intentionally keeps Ximr GUI, LiveView, EDMAC, SGI/RPC, and state object hooks disabled */
+/** Stage 5: LiveView YUV422 overlays enabled (EDMAC / MVR / RAW remain disabled) */
+#define CONFIG_LIVEVIEW
 
 /** DIGIC 8 uses signed Code768 exposure units (768 units/stop) for Tv/Av (2B) and ISO (4B) */
 #define CONFIG_EXPO_CODE768

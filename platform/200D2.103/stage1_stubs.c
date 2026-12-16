@@ -51,8 +51,8 @@ void dialog_set_property_str(void *d, int p, const char *s) { (void)d; (void)p; 
 void PlayMovieGuideApp_handler(void) {}
 void GUI_SetImgComposition(int a) { (void)a; }
 
-/* Safe Stage 2 data helper for disabled subsystems */
-int disp_profiles_0 = 0;
+/* Safe Stage 2 data helper for disabled FEATURE_EXPO_OVERRIDE */
+int bv_auto = 0;
 
 int get_task_info_by_id(int unknown_flag, int task_id, void *task_attr)
 {
@@ -64,27 +64,11 @@ void LoadCalendarFromRTC(void *tm)
     if (tm) memset(tm, 0, 36);
 }
 
-/* Stage 2/4 no-ops for disabled zebra / audio / engio / screenshot / lvinfo subsystems */
-int bv_auto = 0;
-void get_spot_yuv(int dxb, int *Y, int *U, int *V) { (void)dxb; if (Y) *Y = 0; if (U) *U = 0; if (V) *V = 0; }
-void peaking_benchmark(void) {}
+/* Stage 5 no-ops for still-disabled screenshot / audio / engio subsystems
+ * (bv_auto, get_spot_yuv, peaking_benchmark, and overlay helpers are now provided by src/zebra.c) */
 int take_screenshot(char *filename, uint32_t mode) { (void)filename; (void)mode; return 0; }
-void bvram_mirror_init(void) {}
-uint8_t *get_bvram_mirror(void) { return 0; }
-void crop_set_dirty(int a) { (void)a; }
-int digic_zoom_overlay_enabled(void) { return 0; }
-int get_disp_mode(void) { return 0; }
-int get_global_draw(void) { return 0; }
-int get_global_draw_setting(void) { return 0; }
-int histogram_or_small_waveform_enabled(void) { return 0; }
-void lens_display_set_dirty(void) {}
-int liveview_display_idle(void) { return 0; }
-int lv_luma_is_accurate(void) { return 0; }
-int should_draw_bottom_graphs(void) { return 0; }
-int should_draw_zoom_overlay(void) { return 0; }
-void update_disp_mode_bits_from_params(void) {}
-int zebra_should_run(void) { return 0; }
 int sound_recording_enabled(void) { return 0; }
+int is_mvr_buffer_almost_full(void) { return 0; }
 void _EngDrvOut(uint32_t reg, uint32_t val) { (void)reg; (void)val; }
 void _engio_write(uint32_t *reg_list) { (void)reg_list; }
 uint32_t shamem_read(uint32_t addr) { (void)addr; return 0; }

@@ -86,6 +86,20 @@
         return bmp_buf;
     }
 
+#ifdef FEATURE_VRAM_RGBA
+    /* bmp_vram_raw() points to Canon's RGBA layer, whereas overlay drawing
+     * functions (zebras, focus peaking, false color, cropmarks) must draw
+     * into ML's indexed 8-bit buffer so refresh_yuv_from_rgb() converts them. */
+    uint8_t* bmp_vram_real()
+    {
+        return bmp_vram();
+    }
+
+    uint8_t* bmp_vram_idle()
+    {
+        return bmp_vram_real();
+    }
+#else
     uint8_t* bmp_vram_real()
     {
         return (uint8_t *)((uintptr_t)BMP_VRAM_START(bmp_vram_raw()) + BMP_HDMI_OFFSET);
@@ -100,6 +114,7 @@
         return (uint8_t *)((uintptr_t)bmp_vram_real() ^ 0x80000);
     #endif
     }
+#endif
 #endif
 
 static int bmp_idle_flag = 0;
@@ -1545,9 +1560,14 @@ static void bmp_init(void* unused)
     bmp_vram_indexed = malloc(BMP_VRAM_SIZE);
     // initialise to transparent, this allows us to draw over
     // existing screen, rather than replace it, due to checks
-    // in refresh_yuv_from_rgb()
+    // in refresh_yuv_from_rgb(). Dedicated layers use 0x00 so
+    // bvram matches bvram_mirror/clrscr() for zebras & peaking.
     if (bmp_vram_indexed != NULL)
+        #ifdef CONFIG_COMPOSITOR_DEDICATED_LAYER
+        memset(bmp_vram_indexed, 0, BMP_VRAM_SIZE);
+        #else
         memset(bmp_vram_indexed, COLOR_TRANSPARENT_BLACK, BMP_VRAM_SIZE);
+        #endif
     else
         ASSERT(1);
 #endif

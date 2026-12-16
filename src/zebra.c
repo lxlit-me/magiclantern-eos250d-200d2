@@ -552,6 +552,8 @@ hist_build()
     {
         vectorscope_start();
     }
+    #else
+    const int vectorscope_draw = 0;
     #endif
     
     #ifdef FEATURE_RAW_HISTOGRAM
@@ -1027,6 +1029,10 @@ waveform_draw_image(
         }
         bmp_draw_rect(60, x_origin-1, y_origin-1, WAVEFORM_WIDTH*WAVEFORM_FACTOR+1, height+1);
     }
+#ifdef FEATURE_VRAM_RGBA
+    /* drawn into ML's indexed buffer: have redraw_task show it */
+    ml_refresh_display_needed = 1;
+#endif
 }
 #endif // FEATURE_WAVEFORM
 
@@ -1920,6 +1926,9 @@ clrscr_mirror( void )
             #undef BP
         }
     }
+#ifdef FEATURE_VRAM_RGBA
+    ml_refresh_display_needed = 1;
+#endif
 }
 
 #ifdef FEATURE_ZEBRA
@@ -3017,8 +3026,8 @@ struct menu_entry zebra_menus[] = {
             {
                 .name = "Histogram type",
                 .priv = &hist_type,
-                .update = raw_histo_update,
                 #ifdef FEATURE_RAW_HISTOGRAM
+                .update = raw_histo_update,
                 .max = 3,
                 #else
                 .max = 1,
@@ -3099,6 +3108,23 @@ struct menu_entry zebra_menus[] = {
     #endif
 };
 
+#ifdef CONFIG_200D2
+static MENU_UPDATE_FUNC(lv_vram_status_update)
+{
+    extern struct dialog *LiveViewApp_dialog;
+    uint32_t disp_struct = (uint32_t)(uintptr_t)DISP_VRAM_STRUCT_PTR;
+    uint32_t yuv_vram = (uint32_t)(uintptr_t)get_yuv422_vram()->vram;
+    uint32_t ac = disp_struct ? MEM(disp_struct + 0xAC) : 0;
+    int lv_idle_nomenu = lv && DISPLAY_IS_ON && !PLAY_OR_QR_MODE && LiveViewApp_dialog && !CURRENT_GUI_MODE;
+    MENU_SET_RINFO("lv:%d id:%d(%d) d:%x y:%x",
+        lv, liveview_display_idle(), lv_idle_nomenu, disp_struct, yuv_vram);
+    MENU_SET_WARNING(MENU_WARN_INFO,
+        "sim:%d(%d) lva:%d gd:%d gm:%x gs:%d dlg:%x AC:%x",
+        get_expsim(), _expsim, lv_luma_is_accurate(), get_global_draw(),
+        CURRENT_GUI_MODE, gui_state, (uint32_t)(uintptr_t)LiveViewApp_dialog, ac);
+}
+#endif
+
 static struct menu_entry livev_dbg_menus[] = {
     #ifdef FEATURE_SHOW_OVERLAY_FPS
     {
@@ -3106,6 +3132,14 @@ static struct menu_entry livev_dbg_menus[] = {
         .priv = &show_lv_fps, 
         .max = 1,
         .help = "Show the frame rate of overlay loop (zebras, peaking...)"
+    },
+    #endif
+    #ifdef CONFIG_200D2
+    {
+        .name = "LV VRAM Status",
+        .update = lv_vram_status_update,
+        .icon_type = IT_ALWAYS_ON,
+        .help = "Live LV pointers: lv, idle, disp_struct, yuv_vram."
     },
     #endif
 };
@@ -4176,18 +4210,29 @@ livev_hipriority_task( void* unused )
             if (falsecolor_draw)
             {
                 if (k % 4 == 0)
+                {
                     BMP_LOCK( if (lv) draw_false_downsampled(); )
+                    #ifdef FEATURE_VRAM_RGBA
+                    ml_refresh_display_needed = 1;
+                    #endif
+                }
             }
             else
             #endif
             {
+                int z_step = k % ((focus_peaking ? 5 : 3) * (RECORDING ? 5 : 1)) == 0;
+                int f_step = k % 2 == 1;
                 BMP_LOCK(
                     if (lv)
                         draw_zebra_and_focus(
-                            k % ((focus_peaking ? 5 : 3) * (RECORDING ? 5 : 1)) == 0, /* should redraw zebras? */
-                            k % 2 == 1  /* should redraw focus peaking? */
+                            z_step, /* should redraw zebras? */
+                            f_step  /* should redraw focus peaking? */
                         ); 
                 )
+                #ifdef FEATURE_VRAM_RGBA
+                if (lv && ((f_step && focus_peaking) || (z_step && zd)))
+                    ml_refresh_display_needed = 1;
+                #endif
             }
         }
 

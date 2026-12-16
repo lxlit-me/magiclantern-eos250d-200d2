@@ -33,11 +33,13 @@
 #define GMT_FUNCTABLE               0xE09D51C8  /* [0xe004b418] */
 #define GMT_NFUNCS                  7           /* 0xe004b038: 0x1c bytes; 0xe004b064: cmp r0, #7 */
 
-/* Verified in SetGUIRequestMode (0xE05AD0D6): base 0x7680 + 0x64 */
+/* Verified in SetGUIRequestMode (0xE05AD0D6): base 0x7680 + 0x64.
+ * Calling SetGUIRequestMode(0x2003) stops LiveView, so leave Canon GUI
+ * mode untouched when opening ML menu in LiveView (dedicated RGBA layer). */
 #define CURRENT_GUI_MODE            (*(int *)0x76E4)
 #define GUIMODE_PLAY                0x2002      /* 0xe05ad0e8 / 0xe05acfb8 */
 #define GUIMODE_MENU                0x2003      /* 0xe05ad02e / 0xe05d6fb6 */
-#define GUIMODE_ML_MENU             GUIMODE_MENU
+#define GUIMODE_ML_MENU             (lv ? 0 : GUIMODE_MENU)
 
 /* Verified in DispOperator_PropertyMasterSetDisplayTurnOffOn (0xE03921D6):
  * 0x9EA4 + 0x80 + 0x30 = 0x9F54 (1 on TurnOn/MuteOnOSDOnly, 0 on MuteOn/TurnOff) */
@@ -71,12 +73,24 @@ extern int winsys_bmp_dirty_bit_neg;
 #define AF_BTN_HALFSHUTTER          0
 #define AF_BTN_STAR                 2
 
-#define YUV422_LV_BUFFER_1          0
-#define YUV422_LV_BUFFER_2          0
-#define YUV422_LV_BUFFER_3          0
-#define YUV422_LV_BUFFER_DISPLAY_ADDR 0
-#define YUV422_LV_PITCH             640
+/* Verified in gang100.bin smemShowFix (0xE01B68CC..0xE01B68EE) & log000.log ("0x7f422000")
+ * and DISP_GetImageAddress (0xE057898C -> 0xE00EB50C: ptr [0x9E70] + 0xA4/0xAC/0xB4).
+ * Panel dimensions verified in DispDeviceCtrlPanel (0xE01457BC): 0x2E0 (736) buffer width,
+ * 0x2D0 x 0x1E0 (720x480) visible area. LvInfoToggle index lives at 0x1401C (0xE069C8DC). */
+#define YUV422_LV_BUFFER_1          0x7F422000
+#define YUV422_LV_BUFFER_2          0x7F816800
+#define YUV422_LV_BUFFER_3          0x7FC0B000
+
+#define DISP_VRAM_STRUCT_PTR        (*(unsigned int *)0x9E70)
+#define DV_DISP_TYPE                (DISP_VRAM_STRUCT_PTR ? *((unsigned int *)(DISP_VRAM_STRUCT_PTR + 0xC)) : 0)
+#define DV_VRAM_LINE                (DISP_VRAM_STRUCT_PTR ? *((unsigned int *)(DISP_VRAM_STRUCT_PTR + 0xA4)) : 0)
+#define DV_VRAM_PANEL               (DISP_VRAM_STRUCT_PTR ? *((unsigned int *)(DISP_VRAM_STRUCT_PTR + 0xAC)) : 0)
+#define DV_VRAM_EVF                 (DISP_VRAM_STRUCT_PTR ? *((unsigned int *)(DISP_VRAM_STRUCT_PTR + 0xB4)) : 0)
+
+#define YUV422_LV_BUFFER_DISPLAY_ADDR DV_VRAM_PANEL
+#define YUV422_LV_PITCH             736
 #define YUV422_HD_BUFFER_DMA_ADDR   0
+#define IMGPLAY_ZOOM_LEVEL_ADDR     ((uintptr_t)&stage1_dummy_zero)
 
 #define LVAE_STRUCT                 ((uintptr_t)&stage1_dummy_zero)
 #define CONTROL_BV                  0
