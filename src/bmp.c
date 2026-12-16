@@ -135,6 +135,10 @@ uint8_t * bmp_vram(void)
     // to dynamically determine the real offset without inspecting the pointer.
     //
     // For now, assume 720x480.
+    if (!bmp_vram_indexed)
+    {
+        return NULL;
+    }
     uint8_t *bmp_buf = bmp_vram_indexed + BMP_HDMI_OFFSET;
     // bmp_vram_indexed is initialised by bmp_init()
     #else
@@ -262,10 +266,48 @@ void refresh_yuv_from_rgb(void)
 #ifdef CONFIG_DIGIC_VI
     XimrExe((void *)XIMR_CONTEXT);
 #else
+    if (!DISPLAY_IS_ON || !XIMR_CONTEXT || !winsys_sem)
+    {
+        return;
+    }
     take_semaphore(winsys_sem, 0);
+#ifdef CONFIG_200D2
+    extern void * _pXCM;
+    extern uint32_t XCM_MakeContext(void *pXCM);
+    extern uint32_t XOC_SetLayerEnable(int p1, int p2, uint32_t layer, int enable);
+    extern int _rgb_vram_layer_id;
+    extern void stage2_log_fmt(const char *fmt, ...);
+    if (_pXCM && _rgb_vram_layer_id != 0)
+    {
+        uint32_t xoc_ptr = *(volatile uint32_t *)0xA0B5C;
+        if (xoc_ptr && ((*(volatile uint32_t *)(xoc_ptr + 4) & (1u << _rgb_vram_layer_id)) == 0))
+        {
+            XOC_SetLayerEnable(0, 0, _rgb_vram_layer_id, 1);
+            uint32_t mk_rc = XCM_MakeContext(_pXCM);
+            stage2_log_fmt("[CP3-XCM] re-enabled layer=%d mk_rc=%u mask=0x%x\n",
+                _rgb_vram_layer_id, mk_rc, *(volatile uint32_t *)(xoc_ptr + 4));
+        }
+    }
+    int ximr_rc = XimrExe((void *)XIMR_CONTEXT);
+    extern int gui_menu_shown(void);
+    static int cp3_refresh_logs = 0;
+    if (gui_menu_shown() || cp3_refresh_logs < 5)
+    {
+        if (cp3_refresh_logs < 25)
+        {
+            cp3_refresh_logs++;
+            uint32_t xoc_ptr = *(volatile uint32_t *)0xA0B5C;
+            uint32_t xoc_mask = xoc_ptr ? *(volatile uint32_t *)(xoc_ptr + 4) : 0;
+            stage2_log_fmt("[CP3-XCM] XimrExe rc=%d layer=%d rgb=0x%x ctx=0x%x mask=0x%x shown=%d\n",
+                ximr_rc, _rgb_vram_layer_id, (unsigned)rgb_vram_info, (unsigned)XIMR_CONTEXT, xoc_mask, gui_menu_shown());
+        }
+    }
+    give_semaphore(winsys_sem);
+#else
     XimrExe((void *)XIMR_CONTEXT);
     give_semaphore(winsys_sem);
-#endif
+#endif /* CONFIG_200D2 */
+#endif /* CONFIG_DIGIC_VI */
     ml_refresh_display_needed = 0;
 }
 
@@ -283,6 +325,47 @@ int ml_shutdown_requested = 0;
 
 void refresh_yuv_from_rgb_task(void *unused)
 {
+#ifdef CONFIG_200D2
+    int layer_ready = 0;
+    TASK_LOOP
+    {
+        if (ml_shutdown_requested)
+        {
+            msleep(50);
+            continue;
+        }
+        if (!layer_ready)
+        {
+            if (DISPLAY_IS_ON && rgb_vram_preinit() != NULL)
+            {
+                DryosDebugMsg(0, 15, "Canon layer: 0x%08x", rgb_vram_info);
+                #ifdef CONFIG_COMPOSITOR_DEDICATED_LAYER
+                if (compositor_layer_setup() == 0)
+                {
+                    layer_ready = 1;
+                }
+                else if (rgb_vram_info != NULL)
+                {
+                    extern void stage2_log_fmt(const char *fmt, ...);
+                    stage2_log_fmt("[CP3-XCM] using Canon layer 0 fallback rgb=0x%x\n",
+                        (unsigned)rgb_vram_info);
+                    layer_ready = 1;
+                }
+                #else
+                layer_ready = 1;
+                #endif
+                DryosDebugMsg(0, 15, "Our layer: 0x%08x", rgb_vram_info);
+            }
+            msleep(100);
+            continue;
+        }
+        if (ml_refresh_display_needed && DISPLAY_IS_ON)
+        {
+            refresh_yuv_from_rgb();
+        }
+        msleep(50); // max 20 fps refresh
+    }
+#else
     #ifdef CONFIG_COMPOSITOR_DEDICATED_LAYER
     DryosDebugMsg(0, 15, "Canon layer: 0x%08x", rgb_vram_info);
     // Try to initialize our layer.
@@ -297,6 +380,7 @@ void refresh_yuv_from_rgb_task(void *unused)
         }
         msleep(50); // max 20 fps refresh
     }
+#endif
 }
 
 static uint32_t indexed2rgbLUT[RGB_LUT_SIZE] = {
@@ -1473,6 +1557,10 @@ void *bmp_lock = NULL;
 
 static void bmp_init(void* unused)
 {
+#ifdef CONFIG_200D2
+    extern void stage2_log(const char *msg);
+    stage2_log("[CP3] bmp_init entry\n");
+#endif
     bmp_lock = CreateRecursiveLock(NULL);
     ASSERT(bmp_lock)
     bvram_mirror_init();

@@ -2267,13 +2267,26 @@ static struct menu_entry lens_info_menus[] = {
 void
 crop_factor_menu_init()
 {
+#ifdef CONFIG_200D2
+    extern void stage2_log_fmt(const char *fmt, ...);
+    stage2_log_fmt("[CP2-DBG] crop_factor enter\n");
+#endif
     menu_add("Prefs", tweak_menus, COUNT(tweak_menus));
+#ifdef CONFIG_200D2
+    stage2_log_fmt("[CP2-DBG] crop_factor post tweak_menus\n");
+#endif
     menu_add("Debug", lens_info_menus, COUNT(lens_info_menus));
+#ifdef CONFIG_200D2
+    stage2_log_fmt("[CP2-DBG] crop_factor post lens_info_menus\n");
+#endif
 
     /* hack: lens name is usually long */
     /* force all submenu values to the left to maintain a nice layout */
     /* todo: better backend support? */
-    lens_info_menus[0].children[0].parent_menu->split_pos = -10;
+    if (lens_info_menus[0].children && lens_info_menus[0].children[0].parent_menu)
+    {
+        lens_info_menus[0].children[0].parent_menu->split_pos = -10;
+    }
 }
 
 static void

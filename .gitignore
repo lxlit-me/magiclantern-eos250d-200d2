@@ -77,3 +77,34 @@ developer_guide/developer_guide.html
 developer_guide/developer_guide.pdf
 
 syntax: regexp
+# Proprietary Canon firmware dumps & Ghidra projects
+*.bin
+*.BIN
+*.fir
+*.FIR
+*.rom
+*.ROM
+*.gpr
+*.rep/
+dumps/
+*decompiled*
+
+# Build outputs & logs
+build/
+*.o
+*.d
+*.a
+*.elf
+*.map
+*.sym
+*.dis
+*.log
+*.LOG
+BOOTLOG.TXT
+STAGE2.LOG
+output.txt
+
+# Scratch analysis scripts (keep only intentional tools)
+stage2_*.py
+inspect_*.py
+

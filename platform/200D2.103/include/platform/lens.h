@@ -1,0 +1,128 @@
+#ifndef _platform_lens_h
+#define _platform_lens_h
+
+/* Stage 1 DIGIC 8 prop_lens structs (250D dynamic size = 0x8C).
+ * Property hooks are not active in Stage 1; provided for header compatibility. */
+struct prop_lens_static_data
+{
+        uint8_t                 attached;
+        uint8_t                 type;
+        uint8_t                 LENSID[38];
+        uint16_t                lens_id;
+        uint16_t                lens_id_ext;
+        uint16_t                fl_wide;
+        uint16_t                fl_tele;
+        uint8_t                 lens_serial[5];
+        uint8_t                _unk_02[24];
+        uint8_t                 extender_id[6];
+        uint8_t                 lens_firm_ver[3];
+        uint8_t                 field_vision;
+        uint8_t                 lens_type;
+        uint8_t                 lens_name_len;
+        char                    lens_name[73];
+        uint8_t                _unk_03;
+        uint8_t                 mount_size;
+        uint8_t                 lens_switch_exists;
+        uint8_t                 lens_is_switch_exists;
+        uint8_t                 lens_is_funct_exists;
+        uint8_t                 af_speed_setting_available;
+        uint8_t                 dafLimitFno;
+        uint8_t                 distortionCorrectionInfo;
+        uint8_t                 bcfInfo;
+        uint8_t                _unk_04;
+        uint16_t                zoom_pos_size;
+        uint16_t                focus_pos_size;
+        uint16_t                fine_focus_size;
+        uint8_t                 av_dlp_lens;
+        uint8_t                 av_slow_enable;
+        uint8_t                 av_stop_div;
+        uint8_t                _unk_05;
+        uint16_t                av_max_spd;
+        uint16_t                av_silent_spd;
+        uint16_t                av_min_spd;
+        uint8_t                _unk_06[149];
+        uint8_t                 colorBalance;
+        uint8_t                 pza_exists;
+        uint8_t                 pza_id[5];
+        uint8_t                 pza_firm_ver[3];
+        uint8_t                 pza_firmup;
+        uint8_t                 dlAdp_count;
+        uint8_t                _unk_07[3];
+        uint32_t                dlAdp1_id;
+        uint8_t                 dlAdp1_func1;
+        uint8_t                 dlAdp1_firm_ver[3];
+        uint32_t                dlAdp2_id;
+        uint8_t                 dlAdp2_func1;
+        uint8_t                 dlAdp2_firm_ver[3];
+        uint8_t                 safemode_info;
+        uint8_t                 demandWarnDispFromLens;
+        uint8_t                 demandWarnDispFromAdp;
+        uint8_t                _unk_08[13];
+};
+
+struct prop_lens_dynamic_data
+{
+        uint16_t                AVEF;
+        uint16_t                AVO;
+        uint16_t                AVMAX;
+        uint16_t                AVD;
+        uint16_t                NowAvEF;
+        uint8_t                _pad_01[22];
+        uint16_t                jsstep;
+        uint8_t                _pad_02[4];
+        uint16_t                IDC;
+        uint16_t                po;
+        uint16_t                po05;
+        uint16_t                po10;
+        uint16_t                po00;
+        uint16_t                po15;
+        uint16_t                Npo;
+        uint16_t                po0;
+        uint16_t                po25;
+        uint16_t                po50;
+        uint16_t                po75;
+        uint16_t                po100;
+        uint16_t                po125;
+        uint16_t                po150;
+        uint16_t                po175;
+        uint16_t                po200;
+        uint8_t                 v0;
+        uint8_t                 v1;
+        uint8_t                 v2;
+        uint8_t                 v3;
+        uint16_t                FL;
+        uint16_t                focal_len_image;
+        uint16_t                focus_far;
+        uint16_t                focus_near;
+        uint16_t                zoomPos;
+        uint16_t                focusPos;
+        uint16_t                fineFocusPos;
+        uint16_t                HighResoZoomPos;
+        uint16_t                HighResoFocusPos;
+        uint8_t                 st1;
+        uint8_t                 st2;
+        uint8_t                 st3;
+        uint8_t                 st4;
+        uint8_t                 st5;
+        uint8_t                _pad_04[3];
+        uint8_t                 FcsSt1;
+        uint8_t                 FcsSt2;
+        uint8_t                 FcsSt3;
+        uint8_t                 FcsSt4;
+        uint8_t                 ZmSt1;
+        uint8_t                 ZmSt2;
+        uint8_t                 ZmSt3;
+        uint8_t                 ZmSt4;
+        uint8_t                _pad_05[4];
+        uint16_t                ts_shift;
+        uint8_t                 ts_tilt;
+        uint8_t                 ts_all_revo;
+        uint8_t                 ts_ts_revo;
+        uint8_t                _pad_06[7];
+        uint8_t                 LENSEr;
+        uint8_t                _pad_07[15];
+};
+
+SIZE_CHECK_STRUCT(prop_lens_dynamic_data, 0x8C);
+
+#endif

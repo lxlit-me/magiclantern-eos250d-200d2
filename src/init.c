@@ -103,6 +103,12 @@ my_task_dispatch_hook(
     if (!next_task)
         return;
 
+#ifdef CONFIG_200D2
+    /* 200D2 0xE03E1DE8 calls task_dispatch_hook with r0=9 and r2=0x5E048+core*0x10 (not a struct task*) */
+    if ((uint32_t)p_context_old == 9)
+        return;
+#endif
+
 #ifdef CONFIG_NEW_DRYOS_TASK_HOOKS
     /* on new DryOS, first argument is not context; get it from the task structure */
     /* this also works for some models with old-style DryOS, but not all */
@@ -410,8 +416,23 @@ static void led_fade(int arg1, void * on)
  */
 static void my_big_init_task()
 {
+#ifdef CONFIG_200D2
+    extern void stage2_log(const char *msg);
+    extern void stage2_log_hex(const char *prefix, uint32_t val);
+    stage2_log("[CP1b] my_big_init_task entry\n");
+#endif
     _mem_init();
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] post _mem_init\n");
+    for (int i = 0; i < 20 && !is_dir("B:/ML") && !is_dir("B:/DCIM"); i++)
+    {
+        msleep(100);
+    }
+#endif
     _find_ml_card();
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] my_big_init_task post _find_ml_card\n");
+#endif
 
     /* should we require SET for loading ML, or not? */
     extern int _set_at_startup;
@@ -450,7 +471,13 @@ static void my_big_init_task()
         qprintf("Error from apply_normal_patches: %d\n", err);
 #endif
 
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] before _load_fonts\n");
+#endif
     _load_fonts();
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] post _load_fonts\n");
+#endif
 
     // SJE not sure on best place to do this.  Before HELLO_WORLD is nice
     // if possible, needs to be after DryOS inits task scheduler.  I assume
@@ -477,9 +504,18 @@ static void my_big_init_task()
 
     call("DisablePowerSave");
     _ml_cbr_init();
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] before menu_init\n");
+#endif
     menu_init();
     debug_init();
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] before call_init_funcs\n");
+#endif
     call_init_funcs(); // among other things, this initialises modules
+#ifdef CONFIG_200D2
+    stage2_log("[CP1b] post call_init_funcs\n");
+#endif
     msleep(200); // leave some time for property handlers to run
 
 #ifdef CONFIG_XF605
@@ -516,13 +552,22 @@ static void my_big_init_task()
         task->entry = PIC_RESOLVE(task->entry);
         task->arg = PIC_RESOLVE(task->arg);
 #endif
-        task_create(
+        int t_rc = task_create(
             task->name,
             task->priority,
             task->stack_size,
             task->entry,
             task->arg
         );
+#ifdef CONFIG_200D2
+        extern void stage2_log_fmt(const char *fmt, ...);
+        if (!strcmp(task->name, "menu_task") || (t_rc & 1))
+        {
+            stage2_log_fmt("[CP1b] task_create(%s) rc=0x%x\n", task->name, (unsigned)t_rc);
+        }
+#else
+        (void)t_rc;
+#endif
         ml_tasks++;
     }
     
@@ -532,6 +577,10 @@ static void my_big_init_task()
 #endif
 
     ml_started = 1;
+#ifdef CONFIG_200D2
+    extern void stage2_log_fmt(const char *fmt, ...);
+    stage2_log_fmt("[CP1b] post start_tasks ml_tasks=%d ml_started=%d\n", ml_tasks, ml_started);
+#endif
 }
 
 /** Blocks execution until config is read */
@@ -618,6 +667,10 @@ static void cpu1_ready(void)
 /* called before Canon's init_task */
 void boot_pre_init_task()
 {
+#ifdef CONFIG_200D2
+    extern void stage2_log_early(const char *msg);
+    stage2_log_early("[CP1] boot_pre_init_task enter\n");
+#endif
 #if defined(CONFIG_HELLO_WORLD) || defined(CONFIG_DUMPER_BOOTFLAG)
     // don't hook
 #else
@@ -639,11 +692,18 @@ void boot_pre_init_task()
     tskmon_init();
     #endif
 #endif
+#ifdef CONFIG_200D2
+    stage2_log_early("[CP1] boot_pre_init_task exit\n");
+#endif
 }
 
 /* called right after Canon's init_task, while their initialization continues in background */
 void boot_post_init_task(void)
 {
+#ifdef CONFIG_200D2
+    extern void stage2_log(const char *msg);
+    stage2_log("[CP1] boot_post_init_task enter\n");
+#endif
 #if defined(CONFIG_PLATFORM_POST_INIT)
     platform_post_init();
 #endif
@@ -692,6 +752,7 @@ void boot_post_init_task(void)
     task_create_ex(NULL, 0x10, 0x200, cpu1_ready, NULL, 1);
 #endif
 
+#ifndef CONFIG_200D2
     #ifdef FEATURE_VRAM_RGBA
     while (!rgb_vram_preinit())
         msleep(100);
@@ -709,8 +770,16 @@ void boot_post_init_task(void)
         msleep(50);
     }
     msleep(50);
+#endif
 
+#ifdef CONFIG_200D2
+    int ml_init_rc = task_create("ml_init", 0x1e, 0x4000, my_big_init_task, 0 );
+    extern void stage2_log_hex(const char *prefix, uint32_t val);
+    stage2_log_hex("[CP1] task_create(ml_init) rc=", (uint32_t)ml_init_rc);
+    stage2_log("[CP1] boot_post_init_task exit\n");
+#else
     task_create("ml_init", 0x1e, 0x4000, my_big_init_task, 0 );
+#endif
 
     return;
 }

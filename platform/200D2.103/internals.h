@@ -1,0 +1,25 @@
+/**
+ * Camera internals for Canon EOS 200D Mark II / 250D 1.0.3 (ModelId 0x80000436)
+ * Stage 2: DIGIC VIII Ximr GUI + GuiMainTask bring-up (LV/EDMAC/properties still disabled).
+ */
+
+#ifndef _PLATFORM_INTERNALS_H_
+#define _PLATFORM_INTERNALS_H_
+
+/** This camera has a DIGIC VIII chip */
+#define CONFIG_DIGIC_VIII
+
+/** DIGIC 8 does not have bitmap font in ROM */
+#define CONFIG_NO_BFNT
+
+/** Disable SRM during Stage 1 bring-up */
+#define CONFIG_MEMORY_SRM_NOT_WORKING
+
+/** Verified DryOS kernel struct versions (from cstart / task_trampoline / MALLOC_STRUCT) */
+#define CONFIG_TASK_STRUCT_V2_SMP
+#define CONFIG_TASK_ATTR_STRUCT_V5
+#define CONFIG_MALLOC_STRUCT_V2
+
+/** Stage 1 intentionally keeps Ximr GUI, LiveView, EDMAC, SGI/RPC, and state object hooks disabled */
+
+#endif /* _PLATFORM_INTERNALS_H_ */

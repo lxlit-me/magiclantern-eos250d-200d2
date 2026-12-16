@@ -1,0 +1,102 @@
+/*
+ * EOS 200D Mark II / 250D 1.0.3 (ModelId 0x80000436) constants
+ * Stage 2: GUI + Ximr compositor constants verified from gang100.bin and log000.log.
+ */
+
+#define ROMBASEADDR                 0xE0000000
+
+/* Verified via LEDCon (0xe0758400) -> LED_ON (0xe0093c50) / LED_OFF (0xe0093c6e)
+ * -> GPIO write (0xe063b5e0 -> 0xe03e4904 -> 0xD0130000 + pin 0xD4) */
+#define CARD_LED_ADDRESS            0xD01300D4
+#define LEDON                       0x4D0002
+#define LEDOFF                      0x4C0003
+
+/* Verified in gang100.bin early boot (0xE0040000 .. 0xE00401DC) */
+#define BR_DCACHE_CLN_1             0xE0040068  /* bl dcache_clean (0xe0637db0) */
+#define BR_ICACHE_INV_1             0xE0040072  /* bl icache_invalidate (0xe0637e84) */
+#define BR_DCACHE_CLN_2             0xE004009E  /* bl dcache_clean (0xe0637db0) */
+#define BR_ICACHE_INV_2             0xE00400A8  /* bl icache_invalidate (0xe0637e84) */
+#define BR_BR_CSTART                0xE00400BE  /* indirect branch to cstart via [0xe00400f8] */
+#define BR_BZERO32                  0xE004014A  /* bl bzero32 (0xe05f1b3c) in cstart */
+#define BR_CREATE_ITASK             0xE00401AC  /* bl create_init_task (0xe0651388) in cstart */
+
+/* Covers firmware_entry (0xE0040000) through end of cstart literal pool (0xE00401E0) */
+#define FIRMWARE_ENTRY_LEN          0x220
+
+/* Verified in init_task / SysMem / DryOS IRQ & SGI dispatch */
+#define MALLOC_STRUCT_ADDR          0x5E554
+#define DRYOS_ASSERT_HANDLER        0x4000
+#define DRYOS_SGI_HANDLERS_PTR      0x402C      /* [0xe038e100] + 4 in 0xe038dde4 */
+#define DRYOS_IRQ_HANDLERS_PTR      0x5CD10     /* [0xe038e10c] in 0xe038dcf4 */
+
+/* Verified in GuiMainTask (0xE004B034) */
+#define GMT_FUNCTABLE               0xE09D51C8  /* [0xe004b418] */
+#define GMT_NFUNCS                  7           /* 0xe004b038: 0x1c bytes; 0xe004b064: cmp r0, #7 */
+
+/* Verified in SetGUIRequestMode (0xE05AD0D6): base 0x7680 + 0x64 */
+#define CURRENT_GUI_MODE            (*(int *)0x76E4)
+#define GUIMODE_PLAY                0x2002      /* 0xe05ad0e8 / 0xe05acfb8 */
+#define GUIMODE_MENU                0x2003      /* 0xe05ad02e / 0xe05d6fb6 */
+#define GUIMODE_ML_MENU             GUIMODE_MENU
+
+/* Verified in DispOperator_PropertyMasterSetDisplayTurnOffOn (0xE03921D6):
+ * 0x9EA4 + 0x80 + 0x30 = 0x9F54 (1 on TurnOn/MuteOnOSDOnly, 0 on MuteOn/TurnOff) */
+#define DISPLAY_IS_ON               (*(int *)0x9F54)
+
+/* Verified in XCM_GetContext (0xE0114CA0) and refreshVrmsSurface (0xE028D228):
+ * XIMR_CONTEXT = XCM_GetContext(_pXCM, 0) = _pXCM + 0x10 */
+#define XIMR_CONTEXT                ((*(uintptr_t *)0xFAB4) ? (void *)(*(uintptr_t *)0xFAB4 + 0x10) : (void *)0)
+
+/* Safe Stage 2 compile-time values for subsystems not yet enabled (LV / MVR / EDMAC) */
+extern int stage1_dummy_zero;
+extern int winsys_bmp_dirty_bit_neg;
+#define WINSYS_BMP_DIRTY_BIT_NEG    MEM(&winsys_bmp_dirty_bit_neg)
+
+#define CANON_SHUTTER_RATING        100000
+#define HALFSHUTTER_PRESSED         0
+#define NUM_PICSTYLES               11
+#define AUDIO_MONITORING_HEADPHONES_CONNECTED 0
+#define INFO_BTN_NAME               "INFO"
+#define Q_BTN_NAME                  "Q"
+#define MIN_MSLEEP                  11
+#define PLAY_MODE                   (gui_state == GUISTATE_PLAYMENU && CURRENT_GUI_MODE == GUIMODE_PLAY)
+#define MENU_MODE                   (gui_state == GUISTATE_PLAYMENU && CURRENT_GUI_MODE == GUIMODE_MENU)
+#define FOCUS_CONFIRMATION          0
+#define LV_BOTTOM_BAR_DISPLAYED     0
+#define FASTEST_SHUTTER_SPEED_RAW   160
+#define MAX_AE_EV                   2
+#define FLASH_MAX_EV                3
+#define FLASH_MIN_EV                -10
+#define COLOR_FG_NONLV              80
+#define AF_BTN_HALFSHUTTER          0
+#define AF_BTN_STAR                 2
+
+#define YUV422_LV_BUFFER_1          0
+#define YUV422_LV_BUFFER_2          0
+#define YUV422_LV_BUFFER_3          0
+#define YUV422_LV_BUFFER_DISPLAY_ADDR 0
+#define YUV422_LV_PITCH             640
+#define YUV422_HD_BUFFER_DMA_ADDR   0
+
+#define LVAE_STRUCT                 ((uintptr_t)&stage1_dummy_zero)
+#define CONTROL_BV                  0
+#define CONTROL_BV_TV               0
+#define CONTROL_BV_AV               0
+#define CONTROL_BV_ISO              0
+#define CONTROL_BV_ZERO             0
+#define LVAE_DISP_GAIN              0
+#define LVAE_MOV_M_CTRL             0
+
+#define MVR_190_STRUCT              ((void *)0)
+#define div_maybe(a,b)              ((a)/(b))
+#define MVR_BUFFER_USAGE            0
+#define MVR_FRAME_NUMBER            0
+#define MVR_BYTES_WRITTEN           0
+
+#define GUIMODE_WB                  5
+#define GUIMODE_FOCUS_MODE          9
+#define GUIMODE_DRIVE_MODE          8
+#define GUIMODE_PICTURE_STYLE       4
+#define GUIMODE_Q_UNAVI             0x18
+#define GUIMODE_FLASH_AE            0x22
+#define GUIMODE_PICQ                6

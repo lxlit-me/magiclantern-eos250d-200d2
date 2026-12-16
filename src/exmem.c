@@ -382,6 +382,10 @@ void _shoot_free(void *ptr)
 REQUIRES(mem_sem)
 int _shoot_get_free_space()
 {
+#ifdef CONFIG_200D2
+    /* AllocateMemoryResource / RscMgr stubs are disabled during Stage 2 */
+    return 0;
+#endif
     if (!alloc_sem)
     {
         return 0;
