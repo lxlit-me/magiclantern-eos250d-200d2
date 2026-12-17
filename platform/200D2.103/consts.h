@@ -124,3 +124,23 @@ extern int winsys_bmp_dirty_bit_neg;
 #define RAW_LV_BUFFER_ADDR          (*(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x58U)) /* 0x17D54 */
 #define RAW_LV_WIDTH                (*(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x10U)) /* 0x17D0C */
 #define RAW_LV_HEIGHT               (*(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x14U)) /* 0x17D10 */
+
+/* Verified from captured lv_raw.mmr on 200D2 1.0.3: 14-bit LE packed (7B = 4 Bayer pixels) */
+#define RAW_LV_BPP                  14
+#define RAW_LV_DEFAULT_WIDTH        2096
+#define RAW_LV_DEFAULT_HEIGHT       838
+#define RAW_LV_PITCH                ((RAW_LV_DEFAULT_WIDTH * RAW_LV_BPP) / 8) /* 3668 bytes */
+#define RAW_LV_FRAME_SIZE           (RAW_LV_PITCH * RAW_LV_DEFAULT_HEIGHT)    /* 3073784 bytes */
+#define RAW_LV_SKIP_LEFT            88
+#define RAW_LV_SKIP_TOP             34
+#define RAW_LV_SKIP_RIGHT           0
+#define RAW_LV_SKIP_BOTTOM          0
+#define RAW_LV_ACTIVE_X             RAW_LV_SKIP_LEFT
+#define RAW_LV_ACTIVE_Y             RAW_LV_SKIP_TOP
+#define RAW_LV_ACTIVE_WIDTH         (RAW_LV_DEFAULT_WIDTH - RAW_LV_SKIP_LEFT - RAW_LV_SKIP_RIGHT)   /* 2008 */
+#define RAW_LV_ACTIVE_HEIGHT        (RAW_LV_DEFAULT_HEIGHT - RAW_LV_SKIP_TOP - RAW_LV_SKIP_BOTTOM)  /* 804 */
+#define RAW_LV_BLACK_LEVEL          2048
+#define RAW_LV_WHITE_LEVEL          16383
+#define RAW_LV_CFA_PATTERN          0x02010100 /* RGGB */
+#define RAW_LV_SAMPLING_X           3          /* 3x5 sensor sampling (5/3 vertical stretch for 3:2) */
+#define RAW_LV_SAMPLING_Y           5

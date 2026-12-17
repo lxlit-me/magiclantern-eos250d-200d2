@@ -1,32 +1,396 @@
 /**
- * Stage 1 minimal raw.c override for Canon EOS 200D Mark II / 250D (1.0.3).
- * Avoids touching shared src/raw.c during Stage 1 bring-up while satisfying
- * linker references from core ML object files.
+ * Minimal DIGIC 8 LiveView RAW adapter for Canon EOS 200D Mark II / 250D (1.0.3).
+ *
+ * Uses verified Mem ID 15 contiguous RscMgr suite allocation (0xE055E3C0, msg=4)
+ * and Mem1Path EDMAC channel 3 (0xD0420200) + SIO triggers (0xD0414134 / 0xD041C0B0).
+ * Verified 14-bit LE packed format: 2096x838 (pitch 3668), active 88,34,2008,804, RGGB.
  */
 
 #include "dryos.h"
 #include "raw.h"
+#include "edmac.h"
+#include "property.h"
+
+extern int RscMgr_AllocMemSuite15_d8(uint32_t size, void (*cbr)(void **dst_ptr, struct memSuite *suite), struct memSuite **dst_ptr, uint32_t msg_id);
+extern void RscMgr_FreeMemSuiteUnlock_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
+extern void RscMgr_FreeMemSuite15_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
+
+extern void edmac_set_addr(uint32_t channel, uint32_t addr);
+extern void edmac_set_size_d8(uint32_t channel, const void *d8_info_0x3c);
+extern void _StartEDmac(uint32_t channel, uint32_t flags);
+extern void edmac_set_pack_d8(uint32_t channel, const void *cfg_5bytes);
+
+extern void Mem1Path_SIO1_Reset_d8(void);
+extern void Mem1Path_SIO1_Start_d8(uint32_t arg);
+extern void Mem1Path_SIO2_Reset_d8(void);
+extern void Mem1Path_SIO2_Start_d8(uint32_t arg);
 
 struct raw_info raw_info = {
     .api_version = 1,
-    .bits_per_pixel = 14,
-    .black_level = 1024,
-    .white_level = 13000,
-    .cfa_pattern = 0x02010100,
+    .width = RAW_LV_DEFAULT_WIDTH,
+    .height = RAW_LV_DEFAULT_HEIGHT,
+    .pitch = RAW_LV_PITCH,
+    .frame_size = RAW_LV_FRAME_SIZE,
+    .bits_per_pixel = RAW_LV_BPP,
+    .black_level = RAW_LV_BLACK_LEVEL,
+    .white_level = RAW_LV_WHITE_LEVEL,
+    .jpeg = {
+        .x = 0,
+        .y = 0,
+        .width = RAW_LV_ACTIVE_WIDTH,
+        .height = RAW_LV_ACTIVE_HEIGHT,
+    },
+    .active_area = {
+        .y1 = RAW_LV_ACTIVE_Y,
+        .x1 = RAW_LV_ACTIVE_X,
+        .y2 = RAW_LV_ACTIVE_Y + RAW_LV_ACTIVE_HEIGHT,
+        .x2 = RAW_LV_ACTIVE_X + RAW_LV_ACTIVE_WIDTH,
+    },
+    .cfa_pattern = RAW_LV_CFA_PATTERN,
     .calibration_illuminant1 = 1,
-    .dynamic_range = 1100,
+    .color_matrix1 = {
+         8532, 10000,    -701, 10000,  -1167, 10000,
+        -4095, 10000,   11879, 10000,   2508, 10000,
+         -797, 10000,    2424, 10000,   7010, 10000
+    },
+    .dynamic_range = 1255,
 };
 
 struct raw_capture_info raw_capture_info = {
     .sensor_crop = 162,
-    .binning_x = 1,
+    .binning_x = RAW_LV_SAMPLING_X,
     .binning_y = 1,
     .skipping_x = 0,
-    .skipping_y = 0,
+    .skipping_y = RAW_LV_SAMPLING_Y - 1,
+    .offset_x = SHRT_MIN,
+    .offset_y = SHRT_MIN,
 };
 
-void raw_lv_request(void) {}
-void raw_lv_release(void) {}
-int raw_update_params(void) { return 0; }
-int get_dxo_dynamic_range(int raw_iso) { (void)raw_iso; return 1100; }
-int raw_get_pixel(int x, int y) { (void)x; (void)y; return 0; }
+/* DxO dynamic range lookup placeholder from 24.1MP DIGIC 8 sibling M50 */
+static const int raw_dynamic_ranges[] = { 1255, 1237, 1188, 1120, 1045, 964, 883, 785, 685, 599 };
+
+static struct semaphore *raw_lv_sem = 0;
+static struct semaphore *raw_lv_rsc_sem = 0;
+static struct memSuite *raw_lv_suite = 0;
+static uint32_t raw_lv_dma_addr = 0;
+static void * volatile raw_lv_redirect_buf = 0;
+static volatile int raw_lv_active = 0;
+static int raw_lv_req_count = 0;
+
+static void raw_lv_ensure_sems(void)
+{
+    if (!raw_lv_sem)
+    {
+        raw_lv_sem = create_named_semaphore("raw_lv_sem", SEM_CREATE_UNLOCKED);
+    }
+    if (!raw_lv_rsc_sem)
+    {
+        raw_lv_rsc_sem = create_named_semaphore("raw_lv_rsc", SEM_CREATE_LOCKED);
+    }
+}
+
+static void raw_lv_rsc_cbr(void **dst_ptr, struct memSuite *suite)
+{
+    if (dst_ptr)
+    {
+        *dst_ptr = (void *)suite;
+    }
+    if (raw_lv_rsc_sem)
+    {
+        give_semaphore(raw_lv_rsc_sem);
+    }
+}
+
+static void raw_lv_get_dims(uint32_t *out_w, uint32_t *out_h)
+{
+    const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+    uint32_t w = m[0x18 / 4];
+    uint32_t h = m[0x1C / 4];
+    if (w < 320U || h < 160U)
+    {
+        w = RAW_LV_DEFAULT_WIDTH;
+        h = RAW_LV_DEFAULT_HEIGHT;
+    }
+    *out_w = w;
+    *out_h = h;
+}
+
+static void raw_lv_stop_hw(void)
+{
+    Mem1Path_SIO1_Reset_d8();
+    Mem1Path_SIO2_Reset_d8();
+    AbortEDmac(RAW_LV_EDMAC_CHANNEL);
+    *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x40U) = 0U;
+    RAW_LV_BUFFER_ADDR = 0U;
+}
+
+static void raw_lv_trigger_frame(uint32_t dma_addr)
+{
+    const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+    if (!lv || !dma_addr || m[0x50 / 4] != 1U)
+    {
+        return;
+    }
+
+    uint32_t w = 0, h = 0;
+    raw_lv_get_dims(&w, &h);
+
+    uint32_t d8_desc[15];
+    memset(d8_desc, 0, sizeof(d8_desc));
+    d8_desc[0x24 / 4] = (w * 7U) >> 2;
+    d8_desc[0x30 / 4] = h - 1U;
+
+    uint32_t m04 = m[0x04 / 4];
+    uint32_t m08 = m[0x08 / 4];
+    uint32_t m0c = m[0x0C / 4];
+
+    *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x40U) = 1U;
+    RAW_LV_BUFFER_ADDR = dma_addr;
+    edmac_set_pack_d8(RAW_LV_EDMAC_CHANNEL, (const void *)(MEM1PATH_STRUCT_ADDR + 0x64U));
+    edmac_set_size_d8(RAW_LV_EDMAC_CHANNEL, d8_desc);
+    edmac_set_addr(RAW_LV_EDMAC_CHANNEL, dma_addr);
+    AbortEDmac(RAW_LV_EDMAC_CHANNEL);
+    _StartEDmac(RAW_LV_EDMAC_CHANNEL, m0c);
+    Mem1Path_SIO1_Reset_d8();
+    Mem1Path_SIO1_Start_d8(m04);
+    Mem1Path_SIO2_Reset_d8();
+    Mem1Path_SIO2_Start_d8(m08);
+}
+
+static void raw_lv_free_suite(void)
+{
+    if (raw_lv_suite)
+    {
+        RscMgr_FreeMemSuiteUnlock_d8(raw_lv_suite, 0, 0);
+        RscMgr_FreeMemSuite15_d8(raw_lv_suite, 0, 0);
+        raw_lv_suite = 0;
+    }
+    raw_lv_dma_addr = 0U;
+    raw_info.buffer = 0;
+}
+
+static int raw_lv_alloc_suite(uint32_t req_bytes)
+{
+    raw_lv_free_suite();
+    raw_lv_ensure_sems();
+    if (!raw_lv_rsc_sem)
+    {
+        return 0;
+    }
+
+    while (take_semaphore_now(raw_lv_rsc_sem) == 0) {}
+
+    struct memSuite *suite = 0;
+    RscMgr_AllocMemSuite15_d8(req_bytes + 64U, raw_lv_rsc_cbr, &suite, 4U);
+    if (take_semaphore(raw_lv_rsc_sem, 1000) || !suite)
+    {
+        return 0;
+    }
+
+    int chunks = GetNumberOfChunks(suite);
+    struct memChunk *chunk = GetFirstChunkFromSuite(suite);
+    int chunk_sz = chunk ? GetSizeOfMemoryChunk(chunk) : 0;
+    void *chunk_addr = chunk ? GetMemoryAddressOfMemoryChunk(chunk) : 0;
+
+    if (chunks != 1 || !chunk_addr || chunk_sz < (int)(req_bytes + 64U))
+    {
+        RscMgr_FreeMemSuiteUnlock_d8(suite, 0, 0);
+        RscMgr_FreeMemSuite15_d8(suite, 0, 0);
+        return 0;
+    }
+
+    raw_lv_suite = suite;
+    raw_lv_dma_addr = (uint32_t)(uintptr_t)UNCACHEABLE((((uintptr_t)chunk_addr) + 63U) & ~((uintptr_t)63U));
+    raw_info.buffer = (void *)CACHEABLE((uintptr_t)raw_lv_dma_addr);
+    return 1;
+}
+
+void raw_set_geometry(int width, int height, int skip_left, int skip_right, int skip_top, int skip_bottom)
+{
+    skip_left &= ~1;
+    skip_right &= ~1;
+    skip_top &= ~1;
+
+    raw_info.width = width;
+    raw_info.height = height;
+    raw_info.bits_per_pixel = RAW_LV_BPP;
+    raw_info.pitch = (width * RAW_LV_BPP) / 8;
+    raw_info.frame_size = height * raw_info.pitch;
+    raw_info.active_area.x1 = skip_left;
+    raw_info.active_area.y1 = skip_top;
+    raw_info.active_area.x2 = width - skip_right;
+    raw_info.active_area.y2 = height - skip_bottom;
+    raw_info.jpeg.x = 0;
+    raw_info.jpeg.y = 0;
+    raw_info.jpeg.width = width - skip_left - skip_right;
+    raw_info.jpeg.height = height - skip_top - skip_bottom;
+}
+
+int raw_update_params(void)
+{
+    if (!lv || !raw_lv_active || !raw_info.buffer)
+    {
+        return 0;
+    }
+
+    uint32_t w = 0, h = 0;
+    raw_lv_get_dims(&w, &h);
+    raw_set_geometry((int)w, (int)h, RAW_LV_SKIP_LEFT, RAW_LV_SKIP_RIGHT, RAW_LV_SKIP_TOP, RAW_LV_SKIP_BOTTOM);
+    raw_info.black_level = RAW_LV_BLACK_LEVEL;
+    raw_info.white_level = RAW_LV_WHITE_LEVEL;
+    return 1;
+}
+
+void raw_lv_request(void)
+{
+    raw_lv_ensure_sems();
+    if (raw_lv_sem)
+    {
+        take_semaphore(raw_lv_sem, 0);
+    }
+
+    raw_lv_req_count++;
+    if (raw_lv_req_count > 0 && !raw_lv_active && lv)
+    {
+        uint32_t w = 0, h = 0;
+        raw_lv_get_dims(&w, &h);
+        uint32_t req_bytes = (w * h * 7U) / 4U;
+        if (raw_lv_alloc_suite(req_bytes))
+        {
+            raw_set_geometry((int)w, (int)h, RAW_LV_SKIP_LEFT, RAW_LV_SKIP_RIGHT, RAW_LV_SKIP_TOP, RAW_LV_SKIP_BOTTOM);
+            raw_info.black_level = RAW_LV_BLACK_LEVEL;
+            raw_info.white_level = RAW_LV_WHITE_LEVEL;
+            raw_lv_active = 1;
+        }
+    }
+
+    if (raw_lv_sem)
+    {
+        give_semaphore(raw_lv_sem);
+    }
+}
+
+void raw_lv_release(void)
+{
+    raw_lv_ensure_sems();
+    if (raw_lv_sem)
+    {
+        take_semaphore(raw_lv_sem, 0);
+    }
+
+    if (raw_lv_req_count > 0)
+    {
+        raw_lv_req_count--;
+    }
+    if (raw_lv_req_count == 0 && raw_lv_active)
+    {
+        raw_lv_active = 0;
+        raw_lv_redirect_buf = 0;
+        raw_lv_stop_hw();
+        raw_lv_free_suite();
+    }
+
+    if (raw_lv_sem)
+    {
+        give_semaphore(raw_lv_sem);
+    }
+}
+
+void raw_lv_request_bpp(int bpp)
+{
+    (void)bpp;
+}
+
+void raw_lv_request_digital_gain(int gain)
+{
+    (void)gain;
+}
+
+int raw_lv_enabled(void)
+{
+    return raw_lv_active;
+}
+
+#ifdef CONFIG_RAW_LIVEVIEW
+int raw_lv_is_enabled(void)
+{
+    return raw_lv_active;
+}
+#endif
+
+void raw_lv_redirect_edmac(void *ptr)
+{
+    raw_lv_redirect_buf = ptr ? (void *)UNCACHEABLE(ptr) : 0;
+}
+
+int raw_lv_settings_still_valid(void)
+{
+    if (!lv || !raw_lv_active)
+    {
+        return 0;
+    }
+    uint32_t w = 0, h = 0;
+    raw_lv_get_dims(&w, &h);
+    return ((int)w == raw_info.width && (int)h == raw_info.height);
+}
+
+void FAST raw_lv_vsync(void)
+{
+    if (!lv || !raw_lv_active)
+    {
+        raw_lv_redirect_buf = 0;
+        return;
+    }
+
+    uint32_t target = raw_lv_redirect_buf ? (uint32_t)(uintptr_t)raw_lv_redirect_buf : raw_lv_dma_addr;
+    raw_lv_redirect_buf = 0;
+    if (target)
+    {
+        raw_lv_trigger_frame(target);
+    }
+}
+
+void raw_set_dirty(void)
+{
+}
+
+int get_dxo_dynamic_range(int raw_iso)
+{
+    int iso_rounded = COERCE((raw_iso + 3) / 8 * 8, 72, 72 + ((int)COUNT(raw_dynamic_ranges) - 1) * 8);
+    int idx = COERCE((iso_rounded - 72) / 8, 0, (int)COUNT(raw_dynamic_ranges) - 1);
+    return raw_dynamic_ranges[idx];
+}
+
+int FAST raw_get_pixel_ex(void *raw_buffer, int x, int y)
+{
+    if (!raw_buffer || x < 0 || y < 0 || x >= raw_info.width || y >= raw_info.height)
+    {
+        return 0;
+    }
+
+    const uint8_t *p = (const uint8_t *)raw_buffer + (y * raw_info.pitch) + ((x >> 2) * 7);
+    int shift = (x & 3) * 14;
+    uint64_t pack =
+        ((uint64_t)p[0])       |
+        ((uint64_t)p[1] << 8)  |
+        ((uint64_t)p[2] << 16) |
+        ((uint64_t)p[3] << 24) |
+        ((uint64_t)p[4] << 32) |
+        ((uint64_t)p[5] << 40) |
+        ((uint64_t)p[6] << 48);
+
+    return (int)((pack >> shift) & 0x3FFFULL);
+}
+
+int FAST raw_get_pixel(int x, int y)
+{
+    return raw_get_pixel_ex(raw_info.buffer, x, y);
+}
+
+static void raw_init(void *unused)
+{
+    (void)unused;
+    raw_lv_ensure_sems();
+}
+
+INIT_FUNC("raw", raw_init);

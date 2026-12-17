@@ -391,6 +391,13 @@ static int get_default_white_level()
     -673, 10000,    1918, 10000,    5538, 10000
 #endif
 
+#ifdef CONFIG_200D2 // 24.1MP DIGIC 8 APS-C family placeholder from M50 colordata
+    #define CAM_COLORMATRIX1 \
+     8532, 10000,    -701, 10000,  -1167, 10000, \
+    -4095, 10000,   11879, 10000,   2508, 10000, \
+     -797, 10000,    2424, 10000,   7010, 10000
+#endif
+
 #if defined(CONFIG_750D) || defined(CONFIG_760D)
     // from https://github.com/LibRaw/LibRaw src/tables/colordata.cpp
     // { LIBRAW_CAMERAMAKER_Canon, "EOS 750D", 0, 0x3c00,
@@ -610,6 +617,11 @@ static int dynamic_ranges[] = {1067, 1061, 1038, 972, 894, 802, 707, 625, 510};
 
 #ifdef CONFIG_200D
 static int dynamic_ranges[] = {1255, 1195, 1087, 1007, 921, 836, 757, 649, 553, 463};
+#endif
+
+#ifdef CONFIG_200D2
+/* DxO missing 250D entry; placeholder copied from 24.1MP DIGIC 8 sibling M50 */
+static int dynamic_ranges[] = {1255, 1237, 1188, 1120, 1045, 964, 883, 785, 685, 599};
 #endif
 
 #ifdef CONFIG_R
@@ -1067,6 +1079,13 @@ int raw_update_params_work()
         // Horizontal y="0" height="38"
         skip_top    = 32;
         skip_left   = 86;
+        #endif
+
+        #ifdef CONFIG_200D2
+        skip_left   = RAW_LV_SKIP_LEFT;
+        skip_right  = RAW_LV_SKIP_RIGHT;
+        skip_top    = RAW_LV_SKIP_TOP;
+        skip_bottom = RAW_LV_SKIP_BOTTOM;
         #endif
 
         #ifdef CONFIG_6D2
