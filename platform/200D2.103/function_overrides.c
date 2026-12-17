@@ -1,6 +1,8 @@
 /* Function overrides for Canon EOS 200D Mark II / 250D (1.0.3). */
 
 #include <dryos.h>
+#include "edmac.h"
+#include "edmac-memcpy.h"
 
 extern int _FIO_GetFileSize64(const char *, void *);
 int _FIO_GetFileSize(const char *filename, uint32_t *size)
@@ -151,3 +153,62 @@ void stage2_log_fmt(const char *fmt, ...)
     stage2_log(tmp);
 }
 #endif /* CONFIG_STAGE2_LOG */
+
+/* Stage 7b: DIGIC 8 EDMAC copy / mlv_lite safe adapters (CPU memcpy fallback) */
+uint32_t edmac_read_chan = 0xFFFFFFFFU;
+uint32_t edmac_write_chan = 0xFFFFFFFFU;
+
+void SetEDmac(unsigned int channel, void *address, struct edmac_info *ptr, int flags)
+{
+    (void)channel;
+    (void)address;
+    (void)ptr;
+    (void)flags;
+}
+
+void edmac_memcpy_res_lock(void)
+{
+}
+
+void edmac_memcpy_res_unlock(void)
+{
+}
+
+void edmac_copy_rectangle_adv_cleanup(void)
+{
+}
+
+void *edmac_copy_rectangle_cbr_start(void *dst, void *src,
+                                     int src_width, int src_x, int src_y,
+                                     int dst_width, int dst_x, int dst_y,
+                                     int w, int h,
+                                     void (*cbr_r)(void *), void (*cbr_w)(void *), void *cbr_ctx)
+{
+    if (!dst || !src || w <= 0 || h <= 0)
+    {
+        if (cbr_r) cbr_r(cbr_ctx);
+        if (cbr_w) cbr_w(cbr_ctx);
+        return 0;
+    }
+
+    const uint8_t *s = (const uint8_t *)UNCACHEABLE(src) + src_x + (size_t)src_y * (size_t)src_width;
+    uint8_t *d = (uint8_t *)UNCACHEABLE(dst) + dst_x + (size_t)dst_y * (size_t)dst_width;
+
+    if (src_x == 0 && dst_x == 0 && src_width == w && dst_width == w)
+    {
+        memcpy(d, s, (size_t)w * (size_t)h);
+    }
+    else
+    {
+        for (int row = 0; row < h; row++)
+        {
+            memcpy(d, s, (size_t)w);
+            s += src_width;
+            d += dst_width;
+        }
+    }
+
+    if (cbr_r) cbr_r(cbr_ctx);
+    if (cbr_w) cbr_w(cbr_ctx);
+    return dst;
+}

@@ -461,10 +461,219 @@ int FAST raw_get_pixel(int x, int y)
     return raw_get_pixel_ex(raw_info.buffer, x, y);
 }
 
+#define SRM_D8_MAX_CHUNKS 8
+
+struct srm_d8_req
+{
+    struct memSuite * volatile suite;
+    struct semaphore *sem;
+    volatile int timed_out;
+};
+
+static struct semaphore *srm_d8_lock = 0;
+static struct semaphore *srm_d8_sem = 0;
+static struct memSuite *srm_d8_outer_suite = 0;
+static struct memSuite *srm_d8_rsc_suites[SRM_D8_MAX_CHUNKS];
+static int srm_d8_rsc_count = 0;
+
+static void srm_d8_ensure_sems(void)
+{
+    if (!srm_d8_lock)
+    {
+        srm_d8_lock = create_named_semaphore("srm_d8_lock", SEM_CREATE_UNLOCKED);
+    }
+    if (!srm_d8_sem)
+    {
+        srm_d8_sem = create_named_semaphore("srm_d8_sem", SEM_CREATE_LOCKED);
+    }
+}
+
+static void srm_d8_cbr(void **dst_ptr, struct memSuite *suite)
+{
+    struct srm_d8_req *req = (struct srm_d8_req *)dst_ptr;
+    if (!req)
+    {
+        return;
+    }
+
+    uint32_t old = cli();
+    int expired = req->timed_out;
+    if (!expired)
+    {
+        req->suite = suite;
+    }
+    sei(old);
+
+    if (expired)
+    {
+        if (suite)
+        {
+            RscMgr_FreeMemSuiteUnlock_d8(suite, 0, 0);
+            RscMgr_FreeMemSuite15_d8(suite, 0, 0);
+        }
+        free(req);
+        return;
+    }
+
+    if (req->sem)
+    {
+        give_semaphore(req->sem);
+    }
+}
+
+static struct memSuite *srm_d8_alloc_chunk(uint32_t bytes, void **out_addr, int *out_size)
+{
+    struct srm_d8_req *req = malloc(sizeof(struct srm_d8_req));
+    if (!req)
+    {
+        return 0;
+    }
+    req->suite = 0;
+    req->sem = srm_d8_sem;
+    req->timed_out = 0;
+
+    while (take_semaphore_now(srm_d8_sem) == 0) {}
+
+    RscMgr_AllocMemSuite15_d8(bytes, srm_d8_cbr, (struct memSuite **)req, 4U);
+
+    int err = take_semaphore(srm_d8_sem, 250);
+    uint32_t old = cli();
+    struct memSuite *rsc_suite = req->suite;
+    if (err || !rsc_suite)
+    {
+        req->timed_out = 1;
+        sei(old);
+        /* req will be freed in srm_d8_cbr if it completes late */
+        return 0;
+    }
+    sei(old);
+    free(req);
+
+    int chunks = GetNumberOfChunks(rsc_suite);
+    struct memChunk *chunk = GetFirstChunkFromSuite(rsc_suite);
+    int chunk_sz = chunk ? GetSizeOfMemoryChunk(chunk) : 0;
+    void *chunk_addr = chunk ? GetMemoryAddressOfMemoryChunk(chunk) : 0;
+
+    if (chunks != 1 || !chunk_addr || chunk_sz < (int)bytes)
+    {
+        RscMgr_FreeMemSuiteUnlock_d8(rsc_suite, 0, 0);
+        RscMgr_FreeMemSuite15_d8(rsc_suite, 0, 0);
+        return 0;
+    }
+
+    *out_addr = (void *)UNCACHEABLE(chunk_addr);
+    *out_size = chunk_sz;
+    return rsc_suite;
+}
+
+struct memSuite *srm_malloc_suite(int num_requested_buffers)
+{
+    srm_d8_ensure_sems();
+    if (!srm_d8_lock || !srm_d8_sem)
+    {
+        return 0;
+    }
+
+    take_semaphore(srm_d8_lock, 0);
+
+    if (srm_d8_outer_suite)
+    {
+        struct memSuite *existing = srm_d8_outer_suite;
+        give_semaphore(srm_d8_lock);
+        return existing;
+    }
+
+    int target = (num_requested_buffers > 0 && num_requested_buffers < SRM_D8_MAX_CHUNKS)
+                 ? num_requested_buffers
+                 : SRM_D8_MAX_CHUNKS;
+
+    uint32_t try_size = 8U * 1024U * 1024U;
+    int dropped_to_4m = 0;
+
+    for (int i = 0; i < target && srm_d8_rsc_count < SRM_D8_MAX_CHUNKS; i++)
+    {
+        void *caddr = 0;
+        int csz = 0;
+        struct memSuite *rsc = srm_d8_alloc_chunk(try_size, &caddr, &csz);
+        if (!rsc && !dropped_to_4m)
+        {
+            dropped_to_4m = 1;
+            try_size = 4U * 1024U * 1024U;
+            rsc = srm_d8_alloc_chunk(try_size, &caddr, &csz);
+        }
+        if (!rsc)
+        {
+            break;
+        }
+
+        if (!srm_d8_outer_suite)
+        {
+            srm_d8_outer_suite = CreateMemorySuite(caddr, (size_t)csz, 0);
+            if (!srm_d8_outer_suite)
+            {
+                RscMgr_FreeMemSuiteUnlock_d8(rsc, 0, 0);
+                RscMgr_FreeMemSuite15_d8(rsc, 0, 0);
+                break;
+            }
+        }
+        else
+        {
+            struct memChunk *mc = CreateMemoryChunk(caddr, (size_t)csz, 0);
+            if (!mc)
+            {
+                RscMgr_FreeMemSuiteUnlock_d8(rsc, 0, 0);
+                RscMgr_FreeMemSuite15_d8(rsc, 0, 0);
+                break;
+            }
+            AddMemoryChunk(srm_d8_outer_suite, mc);
+        }
+
+        srm_d8_rsc_suites[srm_d8_rsc_count++] = rsc;
+    }
+
+    struct memSuite *ret = srm_d8_outer_suite;
+    give_semaphore(srm_d8_lock);
+    return ret;
+}
+
+void srm_free_suite(struct memSuite *suite)
+{
+    srm_d8_ensure_sems();
+    if (!suite || !srm_d8_lock)
+    {
+        return;
+    }
+
+    take_semaphore(srm_d8_lock, 0);
+
+    if (suite != srm_d8_outer_suite)
+    {
+        give_semaphore(srm_d8_lock);
+        return;
+    }
+
+    DeleteMemorySuite(srm_d8_outer_suite);
+    srm_d8_outer_suite = 0;
+
+    for (int i = 0; i < srm_d8_rsc_count; i++)
+    {
+        if (srm_d8_rsc_suites[i])
+        {
+            RscMgr_FreeMemSuiteUnlock_d8(srm_d8_rsc_suites[i], 0, 0);
+            RscMgr_FreeMemSuite15_d8(srm_d8_rsc_suites[i], 0, 0);
+            srm_d8_rsc_suites[i] = 0;
+        }
+    }
+    srm_d8_rsc_count = 0;
+
+    give_semaphore(srm_d8_lock);
+}
+
 static void raw_init(void *unused)
 {
     (void)unused;
     raw_lv_ensure_sems();
+    srm_d8_ensure_sems();
 }
 
 INIT_FUNC("raw", raw_init);

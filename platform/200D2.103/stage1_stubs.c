@@ -59,3 +59,14 @@ int take_screenshot(char *filename, uint32_t mode) { (void)filename; (void)mode;
 void _EngDrvOut(uint32_t reg, uint32_t val) { (void)reg; (void)val; }
 void _engio_write(uint32_t *reg_list) { (void)reg_list; }
 uint32_t shamem_read(uint32_t addr) { (void)addr; return 0; }
+
+/* Stage 7b: safe minimal picstyle & memory-patch stubs for mlv_lite.mo linking */
+const char *picstyle_get_current_name(void) { return "Standard"; }
+int picstyle_get_current_sharpness(void) { return 3; }
+int picstyle_get_current_contrast(void) { return 0; }
+int picstyle_get_current_saturation(void) { return 0; }
+int picstyle_get_current_color_tone(void) { return 0; }
+
+struct patch;
+int apply_patches(struct patch *patches, uint32_t count) { (void)patches; (void)count; return 0; }
+int unpatch_memory(uintptr_t addr) { (void)addr; return 0; }
