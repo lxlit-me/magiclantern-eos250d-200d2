@@ -111,6 +111,43 @@ static void mlv_debug_log(const char *fmt, ...)
     }
 }
 
+static void mlv_timing_log(const char *fmt, ...)
+{
+    static int tlog_count = 0;
+    if (tlog_count >= 256)
+    {
+        return;
+    }
+    tlog_count++;
+
+    char buf[224];
+    va_list ap;
+    va_start(ap, fmt);
+    int len = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (len < 0)
+    {
+        return;
+    }
+    if (len > (int)sizeof(buf) - 2)
+    {
+        len = (int)sizeof(buf) - 2;
+    }
+    buf[len++] = '\n';
+    buf[len] = '\0';
+
+    FILE *f = FIO_CreateFileOrAppend("ML/LOGS/mlv_timing.txt");
+    if (f)
+    {
+        FIO_WriteFile(f, buf, (uint32_t)len);
+        FIO_CloseFile(f);
+    }
+}
+
+extern WEAK_FUNC(ret_0) int raw_lv_dma_busy_for(void *ptr);
+static int zero_copy_active = 0;
+static volatile int zc_pending_slot = -1;
+
 THREAD_ROLE(RawRecTask);            /* our raw recording task */
 THREAD_ROLE(ShootTask);             /* polling CBR */
 
@@ -662,6 +699,13 @@ static int calc_res_y(int res_x, int max_res_y, int num, int den, float squeeze)
 static REQUIRES(LiveViewTask)
 void update_cropping_offsets()
 {
+    if (zero_copy_active)
+    {
+        skip_x = 0;
+        skip_y = 0;
+        return;
+    }
+
     int left_margin = (raw_info.active_area.x1 + 7) & ~7;
     int top_margin  = (raw_info.active_area.y1 + 1) & ~1;
 
@@ -722,8 +766,9 @@ void update_resolution_params()
 
     squeeze_factor = sampling_y * 1.0 / sampling_x;
 
-    /* res X */
-    res_x = MIN(resolution_presets_x[resolution_index_x] + res_x_fine, max_res_x);
+    /* res X / res Y */
+    int requested_x = resolution_presets_x[resolution_index_x] + res_x_fine;
+    res_x = MIN(requested_x, max_res_x);
     if (is_camera("7D2", "1.1.2"))
     {
         // We don't know how to do EDMAC rect copies yet on this cam.
@@ -731,10 +776,23 @@ void update_resolution_params()
         res_x = max_res_x;
     }
 
-    /* res Y */
     int num = aspect_ratio_presets_num[aspect_ratio_index];
     int den = aspect_ratio_presets_den[aspect_ratio_index];
     res_y = calc_res_y(res_x, max_res_y, num, den, squeeze_factor);
+
+    if (!OUTPUT_COMPRESSION && BPP == 14 &&
+        raw_info.width == 2096 && raw_info.height == 1164 &&
+        requested_x > max_res_x &&
+        calc_res_y(raw_info.width, raw_info.height, num, den, squeeze_factor) == raw_info.height)
+    {
+        res_x = raw_info.width;
+        res_y = raw_info.height;
+        zero_copy_active = 1;
+    }
+    else
+    {
+        zero_copy_active = 0;
+    }
 
     if (!OUTPUT_COMPRESSION)
     {
@@ -1144,7 +1202,11 @@ static MENU_UPDATE_FUNC(resolution_update)
         selected_x = raw_info.pitch * 8 / BPP;
     }
     
-    if (selected_x > max_res_x)
+    if (zero_copy_active)
+    {
+        MENU_SET_HELP("%dx%d uncropped 16:9 (zero-copy direct DMA).", res_x, res_y);
+    }
+    else if (selected_x > max_res_x)
     {
         MENU_SET_HELP("%d is not possible in current video mode (max %d).", selected_x, max_res_x);
     }
@@ -1495,14 +1557,20 @@ int add_mem_suite(struct memSuite * mem_suite, int chunk_index, int max_frame_si
                 if (group_size + max_frame_size > 0xFFFE * 512)
                 {
                     /* insert a small gap to split the group here */
-                    add_reserved_slots((void*)ptr, group_size / max_frame_size);
+                    if (OUTPUT_COMPRESSION)
+                    {
+                        add_reserved_slots((void*)ptr, group_size / max_frame_size);
+                    }
                     ptr += 64;
                     size -= 64;
                     group_size = 0;
                 }
             }
             
-            add_reserved_slots((void*)ptr, group_size / max_frame_size);
+            if (OUTPUT_COMPRESSION)
+            {
+                add_reserved_slots((void*)ptr, group_size / max_frame_size);
+            }
 
             /* next chunk */
             chunk = GetNextMemoryChunk(mem_suite, chunk);
@@ -1587,7 +1655,7 @@ int setup_buffers()
      */
     int fullres_buf_size = raw_info.width * (raw_info.height + 2) * BPP/8;
 
-    int pre_recording_settings = pre_record | (rec_trigger << 8);
+    int pre_recording_settings = pre_record | (rec_trigger << 8) | (zero_copy_active << 16);
 
     if (configured_max_frame_size == max_frame_size &&
         configured_fullres_buf_size == fullres_buf_size &&
@@ -1614,10 +1682,10 @@ int setup_buffers()
     /* discard old full-size buffers */
     fullsize_buffers[0] = fullsize_buffers[1] = 0;
 
-    if (fullres_buf_size > 20 * 1024 * 1024 - 1024 && !OUTPUT_COMPRESSION)
+    if (zero_copy_active || (fullres_buf_size > 20 * 1024 * 1024 - 1024 && !OUTPUT_COMPRESSION))
     {
-        /* large buffers? assume single-buffering is safe for uncompressed output */
-        printf("Using single buffering (check with Show EDMAC).\n");
+        /* zero-copy (direct Mem1Path -> slot) or large buffers: no separate fullsize_buffers[0] */
+        printf("Using direct/single buffering.\n");
         fullsize_buffers[0] = UNCACHEABLE(raw_info.buffer);
     }
 
@@ -1802,6 +1870,8 @@ void panning_update()
     update_cropping_offsets();
 }
 
+static int raw_lv_requested = 0;
+
 static REQUIRES(ShootTask) EXCLUDES(settings_sem)
 void raw_video_enable()
 {
@@ -1810,7 +1880,10 @@ void raw_video_enable()
     /* toggle the lv_save_raw flag from raw.c */
     raw_lv_request();
     
-    msleep(50);
+    if (raw_lv_is_enabled())
+    {
+        msleep(50);
+    }
 
     give_semaphore(settings_sem);
 }
@@ -1821,20 +1894,22 @@ void raw_video_disable()
     take_semaphore(settings_sem, 0);
     restore_bit_depth();
     raw_lv_release();
+    raw_lv_requested = 0;
     give_semaphore(settings_sem);
 }
 
 static REQUIRES(ShootTask)
 void raw_lv_request_update()
 {
-    static int raw_lv_requested = 0;
-
     if (raw_video_enabled && lv && is_movie_mode())
     {
         if (!raw_lv_requested)
         {
             raw_video_enable();
-            raw_lv_requested = 1;
+            if (raw_lv_is_enabled())
+            {
+                raw_lv_requested = 1;
+            }
         }
     }
     else if (RAW_IS_IDLE)
@@ -1842,7 +1917,6 @@ void raw_lv_request_update()
         if (raw_lv_requested)
         {
             raw_video_disable();
-            raw_lv_requested = 0;
         }
     }
 }
@@ -2069,8 +2143,8 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
 
     raw_lv_request_update();
 
-    /* auto-disable raw video in photo mode or outside LiveView */
-    int raw_video_active = raw_video_enabled && lv && is_movie_mode();
+    /* auto-disable raw video in photo mode, outside LiveView, or until raw_lv settles */
+    int raw_video_active = raw_video_enabled && lv && is_movie_mode() && raw_lv_is_enabled();
 
     /* when Canon state changes, their memory layout may change too
      * reallocate the memory when this happens */
@@ -2109,6 +2183,12 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
             gui_uilock(UILOCK_NONE);
         }
         return 0;
+    }
+
+    /* Ensure buffers freed after a finished recording get reallocated before the next take */
+    if (raw_video_active && RAW_IS_IDLE && !shoot_mem_suite && !srm_mem_suite)
+    {
+        realloc = 1;
     }
 
     /* reallocate buffers if needed (only if not recording) */
@@ -2744,6 +2824,41 @@ static void edmac_cbr_w(void *ctx)
     edmac_copy_rectangle_adv_cleanup();
 }
 
+#define MLV_MSG_EXIT_MOVIE ((uint32_t)(INT_MAX - 1))
+static volatile int force_exit_movie_lv = 0;
+
+PROP_HANDLER(PROP_LV_MOVIE_SELECT)
+{
+    if (buf[0] != LVMS_ENABLE_MOVIE)
+    {
+        force_exit_movie_lv = 1;
+        if (compress_mq)
+        {
+            msg_queue_post(compress_mq, MLV_MSG_EXIT_MOVIE);
+        }
+    }
+    else
+    {
+        force_exit_movie_lv = 0;
+    }
+}
+
+PROP_HANDLER(PROP_LV_ACTION)
+{
+    if (buf[0] != 0)
+    {
+        force_exit_movie_lv = 1;
+        if (compress_mq)
+        {
+            msg_queue_post(compress_mq, MLV_MSG_EXIT_MOVIE);
+        }
+    }
+    else if (is_movie_mode())
+    {
+        force_exit_movie_lv = 0;
+    }
+}
+
 static void compress_task()
 {
     ASSERT(compress_mq == 0);
@@ -2758,6 +2873,23 @@ static void compress_task()
     {
         uint32_t msg;
         msg_queue_receive(compress_mq, (struct event**)&msg, 0);
+
+        if (msg == MLV_MSG_EXIT_MOVIE)
+        {
+            if (RAW_IS_IDLE && (force_exit_movie_lv || !lv || !is_movie_mode()))
+            {
+                raw_video_disable();
+                take_semaphore(settings_sem, 0);
+                if (RAW_IS_IDLE && (force_exit_movie_lv || !lv || !is_movie_mode()))
+                {
+                    free_buffers();
+                }
+                give_semaphore(settings_sem);
+                mlv_debug_log("[mlv] fast exit movie cleanup: t=%d lv=%d mov=%d",
+                              get_ms_clock(), lv, is_movie_mode());
+            }
+            continue;
+        }
 
         if (msg == (uint32_t) INT_MAX)
         {
@@ -2862,6 +2994,14 @@ static void compress_task()
             {
                 measured_compression_ratio = (compressed_size/128) * 100 / (frame_size_uncompressed/128);
             }
+        }
+        else if (zero_copy_active)
+        {
+            for (int w = 0; w < 5 && raw_lv_dma_busy_for(out_ptr); w++)
+            {
+                msleep(1);
+            }
+            edmac_active = 0;
         }
         else
         {
@@ -3012,6 +3152,117 @@ void process_frame(int next_fullsize_buffer_pos)
     return;
 }
 
+static REQUIRES(LiveViewTask) FAST
+void process_frame_zerocopy()
+{
+    uint64_t now_us = get_us_clock();
+    uint32_t gap_us = vsync_prev_us ? (uint32_t)(now_us - vsync_prev_us) : 0U;
+    vsync_prev_us = now_us;
+
+    if (frame_count <= 0)
+    {
+        frame_count++;
+        int s0 = choose_next_capture_slot();
+        if (s0 < 0)
+        {
+            raw_lv_redirect_edmac(0);
+            buffer_full = 1;
+            return;
+        }
+        slots[s0].status = SLOT_CAPTURING;
+        frame_add_checks(s0);
+        raw_lv_redirect_edmac(slots[s0].ptr + VIDF_HDR_SIZE);
+        zc_pending_slot = s0;
+        capture_slot = s0;
+        return;
+    }
+
+    if (frame_count == 1)
+    {
+        mlv_rec_call_cbr(MLV_REC_EVENT_STARTED, NULL);
+    }
+
+    int done_slot = zc_pending_slot;
+    if (skip_frames > 0)
+    {
+        skip_frames--;
+        if (done_slot >= 0)
+        {
+            frame_add_checks(done_slot);
+            raw_lv_redirect_edmac(slots[done_slot].ptr + VIDF_HDR_SIZE);
+        }
+        return;
+    }
+
+    int t_idx = vsync_trace_cnt;
+    if (t_idx < VSYNC_TRACE_CAP)
+    {
+        vsync_trace[t_idx].frame = frame_count;
+        vsync_trace[t_idx].slot = done_slot;
+        vsync_trace[t_idx].gap_us = gap_us;
+        vsync_trace[t_idx].edmac_act = (done_slot >= 0 && raw_lv_dma_busy_for(slots[done_slot].ptr + VIDF_HDR_SIZE)) ? 1U : 0U;
+        vsync_trace_cnt = t_idx + 1;
+    }
+
+    /* Choose next slot first while done_slot is still SLOT_CAPTURING */
+    int next_slot = choose_next_capture_slot();
+    if (next_slot < 0 && raw_recording_state == RAW_PRE_RECORDING)
+    {
+        do
+        {
+            pre_record_discard_frame();
+            next_slot = choose_next_capture_slot();
+            skipped_frames++;
+        }
+        while (next_slot < 0);
+    }
+
+    if (next_slot >= 0)
+    {
+        slots[next_slot].status = SLOT_CAPTURING;
+        frame_add_checks(next_slot);
+        raw_lv_redirect_edmac(slots[next_slot].ptr + VIDF_HDR_SIZE);
+        zc_pending_slot = next_slot;
+        capture_slot = next_slot;
+    }
+    else
+    {
+        raw_lv_redirect_edmac(0);
+        zc_pending_slot = -1;
+        buffer_full = 1;
+    }
+
+    if (done_slot >= 0)
+    {
+        slots[done_slot].frame_number = frame_count;
+        vidf_hdr.frameNumber = frame_count - 1;
+        mlv_set_timestamp((mlv_hdr_t*)&vidf_hdr, mlv_start_timestamp);
+        vidf_hdr.cropPosX = 0;
+        vidf_hdr.cropPosY = 0;
+        vidf_hdr.panPosX = 0;
+        vidf_hdr.panPosY = 0;
+
+        /* Write 64B VIDF header uncached so DMA frame data remains cache-free */
+        const uint32_t *hdr_src = (const uint32_t *)&vidf_hdr;
+        volatile uint32_t *hdr_dst = (volatile uint32_t *)UNCACHEABLE(slots[done_slot].ptr);
+        for (int hi = 0; hi < (int)(sizeof(mlv_vidf_hdr_t) / 4); hi++)
+        {
+            hdr_dst[hi] = hdr_src[hi];
+        }
+
+        pre_record_vsync_step();
+        if (raw_recording_state != RAW_PRE_RECORDING)
+        {
+            writing_queue[writing_queue_tail] = done_slot;
+            INC_MOD(writing_queue_tail, COUNT(writing_queue));
+        }
+
+        ASSERT(compress_mq);
+        msg_queue_post(compress_mq, done_slot);
+        frame_count++;
+    }
+}
+
 static REQUIRES(LiveViewTask)
 unsigned int FAST raw_rec_vsync_cbr(unsigned int unused)
 {
@@ -3027,6 +3278,12 @@ unsigned int FAST raw_rec_vsync_cbr(unsigned int unused)
     if (!RAW_IS_RECORDING) return 0;
     if (!raw_lv_settings_still_valid()) { raw_recording_state = RAW_FINISHING; return 0; }
     if (buffer_full) return 0;
+
+    if (zero_copy_active)
+    {
+        process_frame_zerocopy();
+        return 0;
+    }
     
     /* double-buffering */
     raw_lv_redirect_edmac(fullsize_buffers[fullsize_buffer_pos % 2]);
@@ -3426,6 +3683,7 @@ void init_vsync_vars()
     vsync_timeout_cnt = 0;
     vsync_first_timeout_frame = -1;
     vsync_prev_us = 0;
+    zc_pending_slot = -1;
 }
 
 static REQUIRES(RawRecTask) EXCLUDES(settings_sem)
@@ -3508,6 +3766,10 @@ void raw_video_rec_task(uint32_t card_index)
         }
 
         take_semaphore(settings_sem, 0);
+        if (!shoot_mem_suite && !srm_mem_suite)
+        {
+            realloc_buffers();
+        }
         update_resolution_params();
         setup_buffers();
         setup_bit_depth();
@@ -4021,6 +4283,9 @@ cleanup:
 
     if (card_index == 0) // avoid cleaning up twice on dual slot cams
     {
+        int saved_slots = valid_slot_count;
+        raw_lv_redirect_edmac(0);
+        zc_pending_slot = -1;
         take_semaphore(settings_sem, 0);
         free_buffers();
         restore_bit_depth();
@@ -4049,14 +4314,15 @@ cleanup:
 
         ResumeLiveView();
         redraw();
-        mlv_debug_log("[vsync] summary: timeouts=%d first_to=%d trace=%d total_frames=%d",
-                      (int)vsync_timeout_cnt, vsync_first_timeout_frame,
-                      vsync_trace_cnt, frame_count - 1);
+        mlv_timing_log("[vsync] zc=%d res=%dx%d slots=%d timeouts=%d first_to=%d trace=%d total_frames=%d",
+                       zero_copy_active, res_x, res_y, saved_slots,
+                       (int)vsync_timeout_cnt, vsync_first_timeout_frame,
+                       vsync_trace_cnt, frame_count - 1);
         for (int ti = 0; ti < vsync_trace_cnt; ti++)
         {
-            mlv_debug_log("[vsync] #%d f=%d prev_slot=%d gap=%d us edmac_act=%d",
-                          ti, vsync_trace[ti].frame, vsync_trace[ti].slot,
-                          (int)vsync_trace[ti].gap_us, (int)vsync_trace[ti].edmac_act);
+            mlv_timing_log("[vsync] #%d f=%d prev_slot=%d gap=%d us edmac_act=%d",
+                           ti, vsync_trace[ti].frame, vsync_trace[ti].slot,
+                           (int)vsync_trace[ti].gap_us, (int)vsync_trace[ti].edmac_act);
         }
         raw_recording_state = RAW_IDLE;
         mlv_rec_call_cbr(MLV_REC_EVENT_STOPPED, NULL);
@@ -4725,6 +4991,11 @@ MODULE_CBRS_START()
     MODULE_CBR(CBR_DISPLAY_FILTER, raw_rec_update_preview, 0)
     MODULE_NAMED_CBR("snd_rec_enabled", h264_proxy_snd_rec_cbr)
 MODULE_CBRS_END()
+
+MODULE_PROPHANDLERS_START()
+    MODULE_PROPHANDLER(PROP_LV_MOVIE_SELECT)
+    MODULE_PROPHANDLER(PROP_LV_ACTION)
+MODULE_PROPHANDLERS_END()
 
 MODULE_CONFIGS_START()
     MODULE_CONFIG(raw_video_enabled)

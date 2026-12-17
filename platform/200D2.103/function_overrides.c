@@ -196,7 +196,7 @@ static void d8_log_line(const char *fmt, ...)
     buf[len++] = '\n';
     buf[len] = '\0';
 
-    FILE *f = FIO_CreateFileOrAppend("ML/LOGS/mlv_debug.txt");
+    FILE *f = FIO_CreateFileOrAppend("ML/LOGS/mlv_timing.txt");
     if (f)
     {
         FIO_WriteFile(f, buf, (uint32_t)len);
