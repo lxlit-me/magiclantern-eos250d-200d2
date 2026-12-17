@@ -1067,6 +1067,7 @@ static void lv_dump_one_raw_task(void *priv, int unused)
 }
 
 extern uint32_t raw_lv_get_vsync_count(void);
+extern void raw_lv_set_diag_busy(int busy);
 extern void raw_lv_arm_frame(uint32_t dma_addr);
 extern void raw_lv_disarm_frame(void);
 
@@ -1104,6 +1105,7 @@ static void raw_lv_burst_test_task(void *priv, int unused)
              lv, (int)v_init, free_before, malloc_before);
     raw_lv_burst_ckpt(line);
 
+    raw_lv_set_diag_busy(1);
     raw_lv_request();
 
     int enabled = raw_lv_enabled();
@@ -1182,6 +1184,7 @@ static void raw_lv_burst_test_task(void *priv, int unused)
     raw_lv_burst_ckpt(line);
 
     raw_lv_release();
+    raw_lv_set_diag_busy(0);
 
     int enabled_after = raw_lv_enabled();
     uint32_t buf_after = (uint32_t)(uintptr_t)raw_info.buffer;

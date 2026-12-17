@@ -23,6 +23,9 @@
 /** Stage 5: LiveView YUV422 overlays enabled (EDMAC / MVR / RAW remain disabled) */
 #define CONFIG_LIVEVIEW
 
+/** Like EOS 200D, the 250D uses the top Movie switch (PROP_LV_MOVIE_SELECT) rather than a dedicated mode-dial Movie position */
+#define CONFIG_NO_DEDICATED_MOVIE_MODE
+
 /** DIGIC 8 uses signed Code768 exposure units (768 units/stop) for Tv/Av (2B) and ISO (4B) */
 #define CONFIG_EXPO_CODE768
 

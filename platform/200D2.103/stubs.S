@@ -18,6 +18,7 @@ THUMB_FN(0xE05F1B3C, bzero32)                 /* 0xE004014A: bl 0xe05f1b3c */
 THUMB_FN(0xE0651388, create_init_task)        /* 0xE00401AC: bl 0xe0651388 */
 THUMB_FN(0xE0040224, init_task)               /* [0xe00401dc]=0xe0040225; "/_term", "USER_MEM size checking", "dmSetup" */
 THUMB_FN(0xE0637DB0, dcache_clean)            /* 0xE0040068 & 0xE004009E: bl 0xe0637db0 (mcr p15 c7,c10,1) */
+THUMB_FN(0xE0637E14, dcache_clean_invalidate) /* System::Cache: mcr p15 c7,c14,1 + L2 sync */
 THUMB_FN(0xE0637E84, icache_invalidate)       /* 0xE0040072 & 0xE00400A8: bl 0xe0637e84 (mcr p15 c7,c5,1) */
 
 /** Tasks, scheduling & interrupts **/
@@ -147,7 +148,7 @@ THUMB_FN(0xE05D95DC, CreateMemorySuite)       /* System::PackMem.c (first_chunk_
 THUMB_FN(0xE05D9350, DeleteMemorySuite)       /* System::PackMem.c "DeleteMemorySuite 0x%x" */
 THUMB_FN(0xE05D8C22, CreateMemoryChunk)       /* System::PackMem.c (addr, size, flags); malloc(0x28) */
 THUMB_FN(0xE05D9100, AddMemoryChunk)          /* System::PackMem.c (suite, chunk) */
-THUMB_FN(0xE05D9156, GetFirstChunkFromSuite)  /* System::PackMem.c (suite) */
+THUMB_FN(0xE05D9184, GetFirstChunkFromSuite)  /* System::PackMem.c (suite): [suite+16] tail->prev matches GetNextMemoryChunk (0xE05D99A4) */
 THUMB_FN(0xE05D99A4, GetNextMemoryChunk)      /* System::PackMem.c (suite, chunk) */
 THUMB_FN(0xE05D8F46, GetMemoryAddressOfMemoryChunk) /* System::PackMem.c (chunk) */
 THUMB_FN(0xE05D91CC, ConcatMemorySuite)       /* System::PackMem.c (dst_suite, src_suite) */

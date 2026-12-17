@@ -76,6 +76,40 @@
 #include "ml-cbr.h"
 #include "../../silent/lossless.h"
 #include "ml-cbr.h"
+#include <stdarg.h>
+
+static void mlv_debug_log(const char *fmt, ...)
+{
+    static int log_count = 0;
+    if (log_count >= 256)
+    {
+        return;
+    }
+    log_count++;
+
+    char buf[224];
+    va_list ap;
+    va_start(ap, fmt);
+    int len = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (len < 0)
+    {
+        return;
+    }
+    if (len > (int)sizeof(buf) - 2)
+    {
+        len = (int)sizeof(buf) - 2;
+    }
+    buf[len++] = '\n';
+    buf[len] = '\0';
+
+    FILE *f = FIO_CreateFileOrAppend("ML/LOGS/mlv_debug.txt");
+    if (f)
+    {
+        FIO_WriteFile(f, buf, (uint32_t)len);
+        FIO_CloseFile(f);
+    }
+}
 
 THREAD_ROLE(RawRecTask);            /* our raw recording task */
 THREAD_ROLE(ShootTask);             /* polling CBR */
@@ -1523,6 +1557,11 @@ void realloc_buffers()
     srm_mem_suite = use_srm_memory ? srm_malloc_suite(0) : 0;
     info_led_off();
 
+    mlv_debug_log("[mlv] realloc_buffers: shoot=%08x(%d) srm=%08x(%d) use_srm=%d",
+                  (uint32_t)(uintptr_t)shoot_mem_suite, shoot_mem_suite ? (int)shoot_mem_suite->size : 0,
+                  (uint32_t)(uintptr_t)srm_mem_suite, srm_mem_suite ? (int)srm_mem_suite->size : 0,
+                  use_srm_memory);
+
     printf("Shoot memory: %s\n", shoot_mem_suite ? format_memory_size(shoot_mem_suite->size) : "N/A");
     printf("SRM memory: %s\n", srm_mem_suite ? format_memory_size(srm_mem_suite->size) : "N/A");
 }
@@ -1632,8 +1671,15 @@ int setup_buffers()
     /* we need at least 2 slots */
     if (valid_slot_count < 2)
     {
+        mlv_debug_log("[mlv] setup_buffers FAIL: valid=%d total=%d w=%d h=%d fsz=%d full0=%08x full1=%08x",
+                      valid_slot_count, total_slot_count, raw_info.width, raw_info.height,
+                      max_frame_size, (uint32_t)(uintptr_t)fullsize_buffers[0], (uint32_t)(uintptr_t)fullsize_buffers[1]);
         return 0;
     }
+
+    mlv_debug_log("[mlv] setup_buffers OK: valid=%d total=%d w=%d h=%d fsz=%d full0=%08x full1=%08x",
+                  valid_slot_count, total_slot_count, raw_info.width, raw_info.height,
+                  max_frame_size, (uint32_t)(uintptr_t)fullsize_buffers[0], (uint32_t)(uintptr_t)fullsize_buffers[1]);
 
     /* note: rec_trigger is implemented via pre_recording
      * even if pre_record is turned off, we still reuse its state machine
@@ -2834,9 +2880,27 @@ static void compress_task()
     }
 }
 
+#define VSYNC_TRACE_CAP 8
+struct mlv_vsync_trace_entry
+{
+    int frame;
+    int slot;
+    uint32_t gap_us;
+    uint32_t edmac_act;
+};
+static struct mlv_vsync_trace_entry vsync_trace[VSYNC_TRACE_CAP];
+static volatile int vsync_trace_cnt = 0;
+static volatile uint32_t vsync_timeout_cnt = 0;
+static volatile int vsync_first_timeout_frame = -1;
+static volatile uint64_t vsync_prev_us = 0;
+
 static REQUIRES(LiveViewTask) FAST
 void process_frame(int next_fullsize_buffer_pos)
 {
+    uint64_t now_us = get_us_clock();
+    uint32_t gap_us = vsync_prev_us ? (uint32_t)(now_us - vsync_prev_us) : 0U;
+    vsync_prev_us = now_us;
+
     /* skip the first frame(s) */
     if (frame_count <= 0)
     {
@@ -2856,10 +2920,25 @@ void process_frame(int next_fullsize_buffer_pos)
         skip_frames--;
         return;
     }
-    
+
+    int t_idx = vsync_trace_cnt;
+    if (t_idx < VSYNC_TRACE_CAP)
+    {
+        vsync_trace[t_idx].frame = frame_count;
+        vsync_trace[t_idx].slot = capture_slot;
+        vsync_trace[t_idx].gap_us = gap_us;
+        vsync_trace[t_idx].edmac_act = edmac_active;
+        vsync_trace_cnt = t_idx + 1;
+    }
+
     if (edmac_active)
     {
         /* EDMAC too slow */
+        vsync_timeout_cnt++;
+        if (vsync_first_timeout_frame < 0)
+        {
+            vsync_first_timeout_frame = frame_count;
+        }
         NotifyBox(2000, "EDMAC timeout.");
         buffer_full = 1;
         return;
@@ -3343,6 +3422,10 @@ void init_vsync_vars()
     fullsize_buffer_pos = 0;
     edmac_active = 0;
     skipped_frames = 0;
+    vsync_trace_cnt = 0;
+    vsync_timeout_cnt = 0;
+    vsync_first_timeout_frame = -1;
+    vsync_prev_us = 0;
 }
 
 static REQUIRES(RawRecTask) EXCLUDES(settings_sem)
@@ -3429,15 +3512,24 @@ void raw_video_rec_task(uint32_t card_index)
         setup_buffers();
         setup_bit_depth();
         give_semaphore(settings_sem);
+        mlv_debug_log("[mlv] rec_task post setup: slots=%d full0=%08x rawbuf=%08x",
+                      valid_slot_count, (uint32_t)(uintptr_t)fullsize_buffers[0], (uint32_t)(uintptr_t)raw_info.buffer);
+        if (valid_slot_count < 2)
+        {
+            NotifyBox(5000, "Not enough memory");
+            goto cleanup;
+        }
 
         /* create output file */
         raw_movie_filename = get_next_raw_movie_file_name();
         if (raw_movie_filename == NULL)
         {
+            mlv_debug_log("[mlv] rec_task FAIL: filename NULL");
             goto cleanup;
         }
         strcpy(chunk_filename[card_index], raw_movie_filename);
         f = FIO_CreateFile(raw_movie_filename);
+        mlv_debug_log("[mlv] FIO_CreateFile('%s') -> %08x", raw_movie_filename, (uint32_t)(uintptr_t)f);
         if (!f)
         {
             NotifyBox(5000, "File create error");
@@ -3957,6 +4049,15 @@ cleanup:
 
         ResumeLiveView();
         redraw();
+        mlv_debug_log("[vsync] summary: timeouts=%d first_to=%d trace=%d total_frames=%d",
+                      (int)vsync_timeout_cnt, vsync_first_timeout_frame,
+                      vsync_trace_cnt, frame_count - 1);
+        for (int ti = 0; ti < vsync_trace_cnt; ti++)
+        {
+            mlv_debug_log("[vsync] #%d f=%d prev_slot=%d gap=%d us edmac_act=%d",
+                          ti, vsync_trace[ti].frame, vsync_trace[ti].slot,
+                          (int)vsync_trace[ti].gap_us, (int)vsync_trace[ti].edmac_act);
+        }
         raw_recording_state = RAW_IDLE;
         mlv_rec_call_cbr(MLV_REC_EVENT_STOPPED, NULL);
     }
@@ -3965,6 +4066,7 @@ cleanup:
 static REQUIRES(GuiMainTask)
 void raw_start_stop()
 {
+    mlv_debug_log("[mlv] raw_start_stop: state=%d slots=%d", raw_recording_state, valid_slot_count);
     if (!RAW_IS_IDLE)
     {
         printf("Stopping raw recording...\n");
@@ -4335,6 +4437,13 @@ unsigned int raw_rec_keypress_cbr_raw(unsigned int raw_event)
     }
 
     int key = module_translate_key(event->param, MODULE_KEY_PORTABLE);
+    if (raw_video_enabled && is_movie_mode())
+    {
+        mlv_debug_log("[mlv] key_cbr: t=%d p=0x%x k=%d idle=%d recH=%d proxy=%d mq=%08x st=%d slots=%d",
+                      event->type, event->param, key, liveview_display_idle(),
+                      RECORDING_H264, use_h264_proxy(), (uint32_t)(uintptr_t)compress_mq,
+                      raw_recording_state, valid_slot_count);
+    }
     return raw_rec_keypress_cbr(key);
 }
 
@@ -4590,6 +4699,10 @@ static unsigned int raw_rec_init()
         write_queue_sem = create_named_semaphore("queue_sem", SEM_CREATE_UNLOCKED);
 
     ASSERT(((uint32_t)task_create("compress_task", 0x0F, 0x1000, compress_task, (void*)0) & 1) == 0);
+
+    mlv_debug_log("[mlv] raw_rec_init OK: en=%d mov=%d sm=%d lvms=%d lv=%d mq=%08x digic=%d",
+                  raw_video_enabled, is_movie_mode(), shooting_mode, lv_movie_select, lv,
+                  (uint32_t)(uintptr_t)compress_mq, version);
 
     return 0;
 }

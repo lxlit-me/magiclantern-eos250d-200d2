@@ -919,9 +919,17 @@ int fps_get_current_x1000()
 {
     if (!lv)
         return 0;
+#ifdef CONFIG_200D2
+    if (video_mode_fps == 24) return 23976;
+    if (video_mode_fps == 30) return 29970;
+    if (video_mode_fps == 60) return 59940;
+    if (video_mode_fps > 0)   return video_mode_fps * 1000;
+    return 29970;
+#else
     int fps_timer = (get_fps_register_b() & 0xFFFF) + 1;
     int fps_x1000 = TIMER_TO_FPS_x1000(fps_timer);
     return fps_x1000;
+#endif
 }
 
 static void calc_rolling_shutter(int * line_ns, int * frame_us, int * frame_percent, int * xres, int * yres);

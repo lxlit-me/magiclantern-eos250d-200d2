@@ -34,6 +34,10 @@
 #include <config-defines.h>
 #include <boot-hack.h>
 #include <menu.h>
+#ifdef CONFIG_200D2
+#include <propvalues.h>
+#include <zebra.h>
+#endif
 
 /**
  * Supported cameras [E] Means it's enabled
@@ -137,6 +141,41 @@ void ml_gui_main_task()
 
         if (!magic_is_off())
         {
+#ifdef CONFIG_200D2
+            extern int ml_started;
+            if (ml_started && !gui_menu_shown() &&
+                ((event->type == 0 && event->param != GMT_OLC_INFO_CHANGED) ||
+                 event->type == 3))
+            {
+                static int mlv_ev_log_cnt = 0;
+                if (mlv_ev_log_cnt < 64)
+                {
+                    mlv_ev_log_cnt++;
+                    struct dialog;
+                    extern struct dialog *LiveViewApp_dialog;
+                    extern int job_state_ready_to_take_pic(void);
+                    extern int menu_active_and_not_hidden(void);
+                    char lbuf[224];
+                    int llen = snprintf(
+                        lbuf, sizeof(lbuf),
+                        "[gui] t=%d p=0x%x arg=%d mov=%d sm=%d lvms=%d idle=%d lv=%d pau=%d disp=%d gs=%d gm=0x%x dlg=%08x job=%d mah=%d recH=%d\n",
+                        event->type, event->param, event->arg,
+                        is_movie_mode(), shooting_mode, lv_movie_select,
+                        liveview_display_idle(), lv, lv_paused, DISPLAY_IS_ON,
+                        gui_state, CURRENT_GUI_MODE, (uint32_t)(uintptr_t)LiveViewApp_dialog,
+                        job_state_ready_to_take_pic(), menu_active_and_not_hidden(), RECORDING_H264);
+                    if (llen > 0)
+                    {
+                        FILE *lf = FIO_CreateFileOrAppend("ML/LOGS/mlv_debug.txt");
+                        if (lf)
+                        {
+                            FIO_WriteFile(lf, lbuf, (uint32_t)llen);
+                            FIO_CloseFile(lf);
+                        }
+                    }
+                }
+            }
+#endif
 
             if (event->type == 0)
             {

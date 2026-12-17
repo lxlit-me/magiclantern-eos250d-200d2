@@ -12,10 +12,45 @@
 #include "property.h"
 #include "bmp.h"
 #include "vram.h"
+#include <stdarg.h>
+
+static void raw_d8_debug_log(const char *fmt, ...)
+{
+    static int log_count = 0;
+    if (log_count >= 128)
+    {
+        return;
+    }
+    log_count++;
+
+    char buf[224];
+    va_list ap;
+    va_start(ap, fmt);
+    int len = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (len < 0)
+    {
+        return;
+    }
+    if (len > (int)sizeof(buf) - 2)
+    {
+        len = (int)sizeof(buf) - 2;
+    }
+    buf[len++] = '\n';
+    buf[len] = '\0';
+
+    FILE *f = FIO_CreateFileOrAppend("ML/LOGS/mlv_debug.txt");
+    if (f)
+    {
+        FIO_WriteFile(f, buf, (uint32_t)len);
+        FIO_CloseFile(f);
+    }
+}
 
 extern int RscMgr_AllocMemSuite15_d8(uint32_t size, void (*cbr)(void **dst_ptr, struct memSuite *suite), struct memSuite **dst_ptr, uint32_t msg_id);
 extern void RscMgr_FreeMemSuiteUnlock_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
 extern void RscMgr_FreeMemSuite15_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
+extern void dcache_clean_invalidate(uintptr_t addr, size_t size);
 
 extern void edmac_set_addr(uint32_t channel, uint32_t addr);
 extern void edmac_set_size_d8(uint32_t channel, const void *d8_info_0x3c);
@@ -61,6 +96,8 @@ struct raw_info raw_info = {
 
 struct raw_capture_info raw_capture_info = {
     .sensor_crop = 162,
+    .sensor_res_x = 6000,
+    .sensor_res_y = 4000,
     .binning_x = RAW_LV_SAMPLING_X,
     .binning_y = 1,
     .skipping_x = 0,
@@ -77,8 +114,13 @@ static struct semaphore *raw_lv_rsc_sem = 0;
 static struct memSuite *raw_lv_suite = 0;
 static uint32_t raw_lv_dma_addr = 0;
 static void * volatile raw_lv_redirect_buf = 0;
+static volatile uint32_t raw_lv_pending_dma = 0;
 static volatile int raw_lv_active = 0;
+static volatile int raw_lv_in_capture = 0;
+static volatile int raw_lv_diag_busy = 0;
 static volatile uint32_t raw_lv_vsync_count = 0;
+static volatile uint32_t raw_lv_captured_seq = 0;
+static int raw_lv_task_started = 0;
 static int raw_lv_req_count = 0;
 
 static int preview_rect_x = RAW_LV_ACTIVE_X;
@@ -103,6 +145,23 @@ uint32_t raw_lv_get_vsync_count(void)
     return raw_lv_vsync_count;
 }
 
+uint32_t raw_lv_get_captured_seq(void)
+{
+    return raw_lv_captured_seq;
+}
+
+void raw_lv_set_diag_busy(int busy)
+{
+    raw_lv_diag_busy = busy;
+    if (busy)
+    {
+        for (int i = 0; i < 100 && raw_lv_in_capture; i++)
+        {
+            msleep(1);
+        }
+    }
+}
+
 void raw_lv_arm_frame(uint32_t dma_addr);
 void raw_lv_disarm_frame(void);
 
@@ -121,8 +180,32 @@ static void raw_lv_rsc_cbr(void **dst_ptr, struct memSuite *suite)
 static void raw_lv_get_dims(uint32_t *out_w, uint32_t *out_h)
 {
     const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
-    uint32_t w = m[0x18 / 4];
-    uint32_t h = m[0x1C / 4];
+    uint32_t mode = m[0];
+    uint32_t w = 0, h = 0;
+    if (mode < 20U)
+    {
+        if (m[0x28 / 4] != 0U && (mode == 9U || mode == 11U || mode == 15U))
+        {
+            w = m[0x20 / 4];
+            h = m[0x24 / 4];
+        }
+        else
+        {
+            w = m[0x18 / 4];
+            h = m[0x1C / 4];
+        }
+    }
+    else if (mode >= 27U && m[0x3C / 4] != 0U)
+    {
+        w = m[0x34 / 4];
+        h = m[0x38 / 4];
+    }
+    else
+    {
+        w = m[0x2C / 4];
+        h = m[0x30 / 4];
+    }
+
     if (w < 320U || h < 160U)
     {
         w = RAW_LV_DEFAULT_WIDTH;
@@ -307,12 +390,36 @@ void raw_set_geometry(int width, int height, int skip_left, int skip_right, int 
     raw_info.jpeg.y = 0;
     raw_info.jpeg.width = width - skip_left - skip_right;
     raw_info.jpeg.height = height - skip_top - skip_bottom;
+
+    /* Movie 2096x1164 (active 2008x1130) is native 16:9 square-pixel (1:1);
+     * Stills LiveView 2096x838 (active 2008x804) is 3x5 vertically skipped (5/3). */
+    if (height >= 1000)
+    {
+        raw_capture_info.binning_x = RAW_LV_SAMPLING_X;
+        raw_capture_info.skipping_x = 0;
+        raw_capture_info.binning_y = 1;
+        raw_capture_info.skipping_y = RAW_LV_SAMPLING_X - 1;
+    }
+    else
+    {
+        raw_capture_info.binning_x = RAW_LV_SAMPLING_X;
+        raw_capture_info.skipping_x = 0;
+        raw_capture_info.binning_y = 1;
+        raw_capture_info.skipping_y = RAW_LV_SAMPLING_Y - 1;
+    }
+
     raw_set_preview_rect(skip_left, skip_top, raw_info.jpeg.width, raw_info.jpeg.height, 0);
 }
 
 int raw_update_params(void)
 {
-    if (!lv || !raw_lv_active || !raw_info.buffer)
+    if (!lv)
+    {
+        return 0;
+    }
+
+    /* If raw_lv_request() was already called and failed to allocate, report error */
+    if (raw_lv_req_count > 0 && (!raw_lv_active || !raw_info.buffer))
     {
         return 0;
     }
@@ -346,6 +453,19 @@ void raw_lv_request(void)
             raw_info.white_level = RAW_LV_WHITE_LEVEL;
             raw_lv_active = 1;
         }
+        const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+        raw_d8_debug_log("[raw] raw_lv_request: w=%d h=%d req=%d active=%d dma=%08x buf=%08x",
+                         (int)w, (int)h, (int)req_bytes, raw_lv_active,
+                         raw_lv_dma_addr, (uint32_t)(uintptr_t)raw_info.buffer);
+        raw_d8_debug_log("[raw] m0=%d m10=%dx%d m18=%dx%d m20=%dx%d m28=%d",
+                         (int)m[0], (int)m[0x10 / 4], (int)m[0x14 / 4],
+                         (int)m[0x18 / 4], (int)m[0x1C / 4],
+                         (int)m[0x20 / 4], (int)m[0x24 / 4], (int)m[0x28 / 4]);
+    }
+    else
+    {
+        raw_d8_debug_log("[raw] raw_lv_request skip: cnt=%d active=%d lv=%d",
+                         raw_lv_req_count, raw_lv_active, lv);
     }
 
     if (raw_lv_sem)
@@ -370,6 +490,11 @@ void raw_lv_release(void)
     {
         raw_lv_active = 0;
         raw_lv_redirect_buf = 0;
+        raw_lv_pending_dma = 0;
+        for (int i = 0; i < 100 && raw_lv_in_capture; i++)
+        {
+            msleep(1);
+        }
         raw_lv_stop_hw();
         raw_lv_free_suite();
     }
@@ -420,8 +545,71 @@ int raw_lv_settings_still_valid(void)
 
 void FAST raw_lv_vsync(void)
 {
-    /* Strictly lightweight in EvfCapState / vsync_func() context: no EDMAC/SIO/semaphore calls */
+    /* Strictly lightweight in EvfCapState / vsync_func() context:
+     * latch next DMA buffer pointer and tick counter only;
+     * raw_lv_capture_task executes EDMAC/SIO programming in task context. */
+    raw_lv_pending_dma = raw_lv_redirect_buf
+                         ? (uint32_t)(uintptr_t)raw_lv_redirect_buf
+                         : raw_lv_dma_addr;
+    raw_lv_redirect_buf = 0;
     raw_lv_vsync_count++;
+}
+
+static void raw_lv_capture_task(void *unused)
+{
+    (void)unused;
+    uint32_t last_vsync = raw_lv_vsync_count;
+
+    TASK_LOOP
+    {
+        if (!raw_lv_active || !lv || raw_lv_diag_busy)
+        {
+            msleep(20);
+            last_vsync = raw_lv_vsync_count;
+            continue;
+        }
+
+        uint32_t cur_vsync = raw_lv_vsync_count;
+        if (cur_vsync == last_vsync)
+        {
+            msleep(2);
+            continue;
+        }
+        last_vsync = cur_vsync;
+
+        uint32_t target = raw_lv_pending_dma ? raw_lv_pending_dma : raw_lv_dma_addr;
+        if (!target)
+        {
+            continue;
+        }
+
+        raw_lv_in_capture = 1;
+        raw_lv_trigger_frame(target);
+
+        uint32_t t0 = (uint32_t)get_ms_clock();
+        while (raw_lv_active && lv && !raw_lv_diag_busy)
+        {
+            msleep(2);
+            uint32_t c4_cur = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+            uint32_t ptr_cur = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+            if (ptr_cur != target && (c4_cur & 0xC0U) == 0U)
+            {
+                break;
+            }
+            if (raw_lv_vsync_count != last_vsync)
+            {
+                break;
+            }
+            if (((uint32_t)get_ms_clock() - t0) >= 40U)
+            {
+                break;
+            }
+        }
+
+        raw_lv_stop_hw();
+        raw_lv_captured_seq++;
+        raw_lv_in_capture = 0;
+    }
 }
 
 void raw_set_dirty(void)
@@ -561,8 +749,21 @@ static struct memSuite *srm_d8_alloc_chunk(uint32_t bytes, void **out_addr, int 
         return 0;
     }
 
-    *out_addr = (void *)UNCACHEABLE(chunk_addr);
-    *out_size = chunk_sz;
+    uintptr_t aligned = (((uintptr_t)chunk_addr) + 63U) & ~((uintptr_t)63U);
+    int adj = (int)(aligned - (uintptr_t)chunk_addr);
+    int usable = (chunk_sz - adj) & ~63;
+    if (usable <= 0)
+    {
+        RscMgr_FreeMemSuiteUnlock_d8(rsc_suite, 0, 0);
+        RscMgr_FreeMemSuite15_d8(rsc_suite, 0, 0);
+        return 0;
+    }
+
+    /* Leave zero dirty/stale cached lines over newly claimed SRM chunk */
+    dcache_clean_invalidate((uintptr_t)CACHEABLE(aligned), (size_t)usable);
+
+    *out_addr = (void *)UNCACHEABLE(aligned);
+    *out_size = usable;
     return rsc_suite;
 }
 
@@ -632,6 +833,9 @@ struct memSuite *srm_malloc_suite(int num_requested_buffers)
     }
 
     struct memSuite *ret = srm_d8_outer_suite;
+    raw_d8_debug_log("[raw] srm_malloc_suite(%d): chunks=%d total=%d suite=%08x",
+                     num_requested_buffers, srm_d8_rsc_count,
+                     ret ? (int)ret->size : 0, (uint32_t)(uintptr_t)ret);
     give_semaphore(srm_d8_lock);
     return ret;
 }
@@ -650,6 +854,14 @@ void srm_free_suite(struct memSuite *suite)
     {
         give_semaphore(srm_d8_lock);
         return;
+    }
+
+    /* Ensure raw_lv_capture_task is not still DMAing into any chunk of this suite */
+    raw_lv_redirect_buf = 0;
+    raw_lv_pending_dma = raw_lv_dma_addr;
+    for (int i = 0; i < 100 && raw_lv_in_capture; i++)
+    {
+        msleep(1);
     }
 
     DeleteMemorySuite(srm_d8_outer_suite);
@@ -674,6 +886,11 @@ static void raw_init(void *unused)
     (void)unused;
     raw_lv_ensure_sems();
     srm_d8_ensure_sems();
+    if (!raw_lv_task_started)
+    {
+        raw_lv_task_started = 1;
+        task_create("raw_lv_task", 0x16, 0x2000, raw_lv_capture_task, 0);
+    }
 }
 
 INIT_FUNC("raw", raw_init);
