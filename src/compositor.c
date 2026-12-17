@@ -87,6 +87,7 @@ struct MARV *_compositor_create_layer(uint32_t bmp_w, uint32_t bmp_h)
     // Align to 0x100 and use uncacheable region.
     // This is expected by some Zico functions.
     pBitmapData = UNCACHEABLE((uint8_t*)((((uintptr_t)pBitmapData + 0x100) >> 8) << 8));
+    memset(pBitmapData, 0, BMP_VRAM_SIZE * 4);
 
     // fill MARV data
     pNewLayer->signature    = 0x5652414D;  // MARV

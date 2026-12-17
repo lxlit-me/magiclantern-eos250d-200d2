@@ -64,11 +64,8 @@ void LoadCalendarFromRTC(void *tm)
     if (tm) memset(tm, 0, 36);
 }
 
-/* Stage 5 no-ops for still-disabled screenshot / audio / engio subsystems
- * (bv_auto, get_spot_yuv, peaking_benchmark, and overlay helpers are now provided by src/zebra.c) */
+/* Stage 6: remaining no-ops for screenshot & low-level engio (audio & bitrate are now linked) */
 int take_screenshot(char *filename, uint32_t mode) { (void)filename; (void)mode; return 0; }
-int sound_recording_enabled(void) { return 0; }
-int is_mvr_buffer_almost_full(void) { return 0; }
 void _EngDrvOut(uint32_t reg, uint32_t val) { (void)reg; (void)val; }
 void _engio_write(uint32_t *reg_list) { (void)reg_list; }
 uint32_t shamem_read(uint32_t addr) { (void)addr; return 0; }

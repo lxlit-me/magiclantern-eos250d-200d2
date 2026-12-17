@@ -7,8 +7,13 @@
 
 int sound_recording_enabled_canon()
 {
+#ifdef CONFIG_200D2
+    /* In gang100.bin (0xe036722c..0xe036724c): 1=Auto, 3=Disable, 4=Manual */
+    return (sound_recording_mode != 3);
+#else
     /* 1 means disabled */
     return (sound_recording_mode != 1);
+#endif
 }
 
 /* TODO: may need check for conditions like raw modules loaded and so on */
@@ -122,7 +127,7 @@ static CONFIG_INT_EX("audio.alc-enable",   alc_enable,       0, alc_enable_on_ch
 static int loopback = 1;
 static CONFIG_INT_EX("audio.input-choice", input_choice,     4, input_choice_on_change ); //0=internal; 1=L int, R ext; 2 = stereo ext; 3 = L int, R ext balanced, 4 = auto (0 or 1)
 static CONFIG_INT_EX("audio.filters",      enable_filters,   0, enable_filters_on_change ); //disable the HPF, LPF and pre-emphasis filters
-#define cfg_draw_meters 1
+CONFIG_INT("audio.draw-meters", cfg_draw_meters, 1);
 static CONFIG_INT_EX("audio.monitoring",   audio_monitoring, 1, audio_monitoring_var_on_change );
 static int do_draw_meters = 0;
 
@@ -339,6 +344,9 @@ static int audio_meter_width = INT_MIN;
 static int audio_meters_are_drawn_common()
 {
 #ifdef FEATURE_AUDIO_METERS
+    if (!cfg_draw_meters)
+        return 0;
+
     if (!sound_recording_enabled())
         return 0;
         
@@ -348,7 +356,11 @@ static int audio_meters_are_drawn_common()
     }
     else
     {
+#ifdef CONFIG_200D2
+        return lv && cfg_draw_meters && zebra_should_run() && !get_halfshutter_pressed();
+#else
         return is_movie_mode() && do_draw_meters && zebra_should_run() && !get_halfshutter_pressed();
+#endif
     }
 #else
     return 0;
@@ -383,6 +395,12 @@ static void draw_meters(void)
     draw_meter( x0, y0 + 12, 10, &audio_levels[1], right_label, width);
 #endif
 
+#ifdef FEATURE_VRAM_RGBA
+    extern uint32_t ml_refresh_display_needed;
+    ml_refresh_display_needed = 1;
+#endif
+
+#ifdef CONFIG_AUDIO_CONTROLS
         if (gui_menu_shown() && alc_enable)
         {
 #ifdef CONFIG_600D
@@ -392,6 +410,7 @@ static void draw_meters(void)
 #endif
             bmp_printf(FONT_MED, 10, 410, "AGC:%s%d.%03d dB", dgain_x1000 < 0 ? "-" : " ", ABS(dgain_x1000) / 1000, ABS(dgain_x1000) % 1000);
         }
+#endif
 }
 
 static LVINFO_UPDATE_FUNC(audio_meter_update)
@@ -403,7 +422,11 @@ static LVINFO_UPDATE_FUNC(audio_meter_update)
         /* if it's alone, draw it big; if not, draw it smaller */
         int is_big = fontspec_width(item->fontspec) >= fontspec_width(FONT_MED_LARGE);
         int label_width = AUDIO_METER_OFFSET*4;
+#ifdef CONFIG_200D2
+        item->width = MIN((is_big ? 720 : 280) / 40 * 40, 720-item->x);
+#else
         item->width = MIN((is_big ? 720 : 360) / 40 * 40, 720-item->x);
+#endif
         
         audio_meter_x = item->x - item->width/2;
         audio_meter_y = item->y;

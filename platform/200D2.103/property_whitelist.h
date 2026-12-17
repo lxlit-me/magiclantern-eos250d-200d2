@@ -3,12 +3,10 @@
 
 #include "property.h"
 
-/* Stage 4: read-only telemetry on safe properties (blocking MVR/LV asserts)
- * with CONFIG_PROP_REQUEST_CHANGE enabled and writes strictly restricted to
- * verified exposure, Kelvin WB, and powersave properties in prop_write_allow[]. */
+/* Stage 6: allow MVR recording state property (PROP_MVR_REC_START) alongside read-only
+ * telemetry, with CONFIG_PROP_REQUEST_CHANGE strictly limited to prop_write_allow[]. */
 const uint32_t prop_handler_deny[] =
 {
-    PROP_MVR_REC_START,
     PROP_LV_AFFRAME
 };
 

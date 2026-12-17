@@ -542,7 +542,6 @@ static struct menu_entry audio_menus[] = {
     },
     #endif
 
-/* any reason to turn these off?
     #ifdef FEATURE_AUDIO_METERS
     {
         .name = "Audio Meters",
@@ -556,7 +555,6 @@ static struct menu_entry audio_menus[] = {
         .depends_on = DEP_GLOBAL_DRAW | DEP_SOUND_RECORDING,
     },
     #endif
-*/
 
     #ifdef FEATURE_HEADPHONE_MONITORING
     {

@@ -131,3 +131,7 @@ DATA_PTR(       0x0, LCD_Palette)             /* Unused on DIGIC 8 FEATURE_VRAM_
 THUMB_FN(0xE05DC66A, prop_register_slave)     /* called at 0xe075c4c2 ("GUI_RegisterPropertySlave"); 5 args */
 THUMB_FN(0xE05DCBFC, _prop_cleanup)           /* tail-called at 0xe075c4a4 & 0xE00AB866; (token, prop) */
 THUMB_FN(0xE05DC738, _prop_request_change)    /* +0xCE from prop_register_slave; msg=6; verified via ROM bl callers */
+
+/** State Objects & MVR Dialogs (verified via CreateStateObject & ErrCardApp in gang100.bin) **/
+THUMB_FN(0xE05D8406, StateTransition)         /* stored at stateobj+0x0C in CreateStateObject @ 0xe05d846e */
+THUMB_FN(0xE0894840, ErrCardForLVApp_handler) /* 'ErrCardApp' dialog handler @ 0xe0894841 */

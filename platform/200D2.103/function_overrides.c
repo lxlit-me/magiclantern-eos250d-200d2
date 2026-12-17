@@ -22,8 +22,7 @@ void GUI_Control(int bgmt_code, int obj, int arg, int unknown)
     gui_enqueue_message(0, (uint32_t)bgmt_code, (uint32_t)obj, (uint32_t)arg);
 }
 
-/* Audio stub while ML_AUDIO_OBJ=n (_redraw_do/redraw/draw_histogram_and_waveform come from src/zebra.c) */
-int audio_meters_are_drawn(void) { return 0; }
+/* Audio meters helper audio_meters_are_drawn() is now provided by src/audio-ak.c */
 
 #ifdef CONFIG_STAGE2_LOG
 /* Stage 2 diagnostic logger (disabled by default in Stage 3+ for zero SD I/O lag) */

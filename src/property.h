@@ -54,7 +54,11 @@
 #define PROP_HDMI_CHANGE        0x8003002c // 1 if HDMI display connected
 #define PROP_HDMI_CHANGE_CODE   0x8003002e // edidc?
 #define PROP_USBRCA_MONITOR 0x80030018
+#ifdef CONFIG_200D2
+#define PROP_MVR_REC_START      0x8002002F // 0/5/6/7 = stopped/idle, 2 = recording (gang100.bin @ 0xe07c8b20 & 0xe08386b2)
+#else
 #define PROP_MVR_REC_START      0x80030033 // 0 = no, 1 = stating, 2 = recording
+#endif
 
 
 /** 0x02010000 - 0x02010014 == card state? */
@@ -637,6 +641,8 @@
 
 #ifdef CONFIG_5D2
 #define PROP_MOVIE_SOUND_RECORD 0x2050015
+#elif defined(CONFIG_200D2)
+#define PROP_MOVIE_SOUND_RECORD 0x80000082 /* Audio PROP_MOVIE_SOUND_RECORD[Mode:%d] @ 0xe0367224 */
 #else
 #define PROP_MOVIE_SOUND_RECORD 0x205000E
 #endif

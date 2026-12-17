@@ -115,9 +115,13 @@ int FAST get_y_skip_offset_for_overlays()
     int t = get_ml_topbar_pos();
     int b = get_ml_bottombar_pos();
     int mid = os.y0 + (os.y_ex >> 1);
-    if (t < mid && t + 25 > os.y0 + off) off = t + 25 - os.x0;
+    if (t < mid && t + 25 > os.y0 + off) off = t + 25 - os.y0;
     if (t > mid) b = MIN(b, t);
     if (b < os.y_max - off) off = os.y_max - b;
+    #ifdef CONFIG_200D2
+    /* Keep zebras/peaking clear of bottom ML info bar (y=446) and 16:9 letterbox border */
+    if (off < 40) off = 40;
+    #endif
     return off;
 }
 
@@ -1775,6 +1779,11 @@ draw_zebra_and_focus( int Z, int F )
         int off = get_y_skip_offset_for_overlays();
         int yStart = os.y0 + off + 8;
         int yEnd = os.y_max - off - 8;
+#ifdef CONFIG_200D2
+        /* Skip bottom YUV422 boundary/padding rows above the bottom ML bar */
+        yEnd -= 30;
+        if (yEnd < yStart) yEnd = yStart;
+#endif
         int xStart = os.x0 + 8;
         int xEnd = os.x_max - 8;
         int n_over = 0;
@@ -3108,23 +3117,6 @@ struct menu_entry zebra_menus[] = {
     #endif
 };
 
-#ifdef CONFIG_200D2
-static MENU_UPDATE_FUNC(lv_vram_status_update)
-{
-    extern struct dialog *LiveViewApp_dialog;
-    uint32_t disp_struct = (uint32_t)(uintptr_t)DISP_VRAM_STRUCT_PTR;
-    uint32_t yuv_vram = (uint32_t)(uintptr_t)get_yuv422_vram()->vram;
-    uint32_t ac = disp_struct ? MEM(disp_struct + 0xAC) : 0;
-    int lv_idle_nomenu = lv && DISPLAY_IS_ON && !PLAY_OR_QR_MODE && LiveViewApp_dialog && !CURRENT_GUI_MODE;
-    MENU_SET_RINFO("lv:%d id:%d(%d) d:%x y:%x",
-        lv, liveview_display_idle(), lv_idle_nomenu, disp_struct, yuv_vram);
-    MENU_SET_WARNING(MENU_WARN_INFO,
-        "sim:%d(%d) lva:%d gd:%d gm:%x gs:%d dlg:%x AC:%x",
-        get_expsim(), _expsim, lv_luma_is_accurate(), get_global_draw(),
-        CURRENT_GUI_MODE, gui_state, (uint32_t)(uintptr_t)LiveViewApp_dialog, ac);
-}
-#endif
-
 static struct menu_entry livev_dbg_menus[] = {
     #ifdef FEATURE_SHOW_OVERLAY_FPS
     {
@@ -3132,14 +3124,6 @@ static struct menu_entry livev_dbg_menus[] = {
         .priv = &show_lv_fps, 
         .max = 1,
         .help = "Show the frame rate of overlay loop (zebras, peaking...)"
-    },
-    #endif
-    #ifdef CONFIG_200D2
-    {
-        .name = "LV VRAM Status",
-        .update = lv_vram_status_update,
-        .icon_type = IT_ALWAYS_ON,
-        .help = "Live LV pointers: lv, idle, disp_struct, yuv_vram."
     },
     #endif
 };
@@ -3786,12 +3770,17 @@ void draw_histogram_and_waveform(int allow_play)
             BMP_LOCK( hist_draw_image( os.x0 + 500,  1); )
         else
         #endif
+        #ifdef CONFIG_200D2
+        const int hist_bottom_pad = 38;
+        #else
+        const int hist_bottom_pad = 0;
+        #endif
         if (should_draw_bottom_graphs())
-            BMP_LOCK( hist_draw_image( os.x0 + 50,  480 - hist_height - 1); )
+            BMP_LOCK( hist_draw_image( os.x0 + 50,  480 - hist_height - 1 - hist_bottom_pad); )
         else if (console_visible)
             BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH - 5, os.y0 + 70); )
         else if (screen_layout == SCREENLAYOUT_3_2)
-            BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH - 2,  os.y_max - (lv ? os.off_169 + 10 : 0) - hist_height - 1); )
+            BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH - 2,  os.y_max - (lv ? os.off_169 + 10 : 0) - hist_height - 1 - hist_bottom_pad); )
         else
             BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH - 5, os.y0 + 100); )
     }

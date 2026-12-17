@@ -358,6 +358,11 @@ static int wait_for_lv_err_msg(int wait) // 1 = msg appeared, 0 = did not appear
 
 void movtweak_step()
 {
+#ifdef CONFIG_200D2
+    extern void sync_mvr_recording_state(void);
+    sync_mvr_recording_state();
+#endif
+
     #ifdef FEATURE_MOVIE_REC_KEY
     movie_rec_halfshutter_step();
     #endif
@@ -578,7 +583,11 @@ void rec_notify_trigger(int rec)
     }
 
 #ifndef CONFIG_50D
+    #ifdef CONFIG_200D2
+    if (rec == 1 && sound_recording_mode == 3 && !fps_should_record_wav())
+    #else
     if (rec == 1 && sound_recording_mode == 1 && !fps_should_record_wav())
+    #endif
         NotifyBox(1000, "Sound is disabled.");
 #endif
 }

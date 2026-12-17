@@ -21,10 +21,10 @@ CFLAGS_PLATFORM = -mthumb -mlong-calls
 PLATFORM_ARCH = armv7-a
 
 ML_BOOT_OBJ = boot-d678.o
-ML_BITRATE_OBJ = n
+ML_BITRATE_OBJ = bitrate.o
 ML_AF_PATTERNS_OBJ = n
 ML_BOOTFLAGS_OBJ = n
-ML_AUDIO_OBJ = n
+ML_AUDIO_OBJ = audio-ak.o
 ML_ZEBRA_OBJ = y
 ML_SRC_EXTRA_OBJS += $(BUILD_DIR)/function_overrides.o $(BUILD_DIR)/stage1_stubs.o
 

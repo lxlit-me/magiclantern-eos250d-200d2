@@ -295,6 +295,34 @@ PROP_HANDLER(PROP_MOVIE_SIZE_50D)
     video_mode_resolution = buf[0];
     video_mode_fps = 30;
 }
+#elif defined(CONFIG_200D2)
+#include "state-object.h"
+#include "platform/state-object.h"
+extern int ml_started;
+extern void mvr_rec_start_shoot(int rec);
+
+int __recording = 0;
+
+void sync_mvr_recording_state(void)
+{
+    if (!ml_started || !MVR_190_STRUCT || !MVR_STATE)
+        return;
+
+    uint32_t st = MVR_STATE->current_state;
+    int new_rec = (st == 1 || st == 3) ? 2 : 0;
+    if (new_rec != __recording)
+    {
+        int was_rec = __recording;
+        __recording = new_rec;
+        /* Pass 1 on standby->recording so rec_notify_trigger runs start notify;
+         * pass 0 on recording->standby for stop notify. */
+        if (!was_rec && new_rec)
+            mvr_rec_start_shoot(1);
+        else if (was_rec && !new_rec)
+            mvr_rec_start_shoot(0);
+    }
+}
+volatile PROP_INT(PROP_SHOOTING_TYPE, shooting_type);
 #else
 volatile PROP_INT(PROP_MVR_REC_START, __recording);
 volatile PROP_INT(PROP_SHOOTING_TYPE, shooting_type);

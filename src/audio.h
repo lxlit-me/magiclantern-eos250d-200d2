@@ -634,7 +634,14 @@ struct audio_level
 static inline int16_t
 audio_read_level( int channel )
 {
-        #if defined(CONFIG_DIGIC_8X)
+        #if defined(CONFIG_200D2)
+        /* DIGIC 8 AUDSig hardware peak meter registers verified at 0xe03ade32;
+         * only read MMIO when SoundDev *(uint32_t *)0x9b5c + 0xA4 is active. */
+        uint32_t sounddev = *(volatile uint32_t *)0x9b5c;
+        if (!sounddev || !*(volatile uint32_t *)(sounddev + 0xA4))
+                return 0;
+        return (int16_t)(*(volatile uint32_t *)(channel ? 0xD8000220 : 0xD800021C) & 0xFFFF);
+        #elif defined(CONFIG_DIGIC_8X)
         // crashes on DIGIC 8+, untested but doesn't crash on D67
         return 0;
         #endif
@@ -655,6 +662,7 @@ int sound_recording_enabled();
 
 /* true if audio meters are displayed */
 int audio_meters_are_drawn();
+extern int cfg_draw_meters;
 
 /* sound-related tricks from fps-engio.c */
 int was_sound_recording_disabled_by_fps_override();

@@ -26,4 +26,7 @@
 /** DIGIC 8 uses signed Code768 exposure units (768 units/stop) for Tv/Av (2B) and ISO (4B) */
 #define CONFIG_EXPO_CODE768
 
+/** Enable StateObject hooks (EVF_STATE at 0x8640) */
+#define CONFIG_STATE_OBJECT_HOOKS
+
 #endif /* _PLATFORM_INTERNALS_H_ */

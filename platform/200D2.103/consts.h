@@ -101,11 +101,11 @@ extern int winsys_bmp_dirty_bit_neg;
 #define LVAE_DISP_GAIN              0
 #define LVAE_MOV_M_CTRL             0
 
-#define MVR_190_STRUCT              ((void *)0)
+#define MVR_190_STRUCT              (*(void **)0x8304) /* MVR_Initialize 0xe06fc068 */
 #define div_maybe(a,b)              ((a)/(b))
-#define MVR_BUFFER_USAGE            0
-#define MVR_FRAME_NUMBER            0
-#define MVR_BYTES_WRITTEN           0
+#define MVR_BUFFER_USAGE            (MVR_190_STRUCT ? MEM(0x22DC + (uintptr_t)MVR_190_STRUCT) : 0U) /* BufferUsageCBR @ 0xe07c4b68 */
+#define MVR_FRAME_NUMBER            (MVR_190_STRUCT ? *(int *)(0x2074 + (uintptr_t)MVR_190_STRUCT) : 0) /* 0xe07c8c28 */
+#define MVR_BYTES_WRITTEN           (MVR_190_STRUCT ? MEM(0x2170 + (uintptr_t)MVR_190_STRUCT) : 0)      /* CurrentFileSize @ 0xe06f9d22 */
 
 #define GUIMODE_WB                  5
 #define GUIMODE_FOCUS_MODE          9

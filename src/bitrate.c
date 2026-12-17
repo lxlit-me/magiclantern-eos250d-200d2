@@ -18,7 +18,11 @@
 static CONFIG_INT( "h264.qscale", qscale_neg, 8 );
 static CONFIG_INT( "h264.bitrate-mode", bitrate_mode, 1 ); // off, CBR, VBR
 static CONFIG_INT( "h264.bitrate-factor", bitrate_factor, 10 );
+#ifdef CONFIG_200D2
+static CONFIG_INT( "time.indicator", time_indicator, 1); // 0 = off, 1 = current clip length, 2 = time remaining until filling the card, 3 = time remaining until 4GB
+#else
 static CONFIG_INT( "time.indicator", time_indicator, 3); // 0 = off, 1 = current clip length, 2 = time remaining until filling the card, 3 = time remaining until 4GB
+#endif
 static CONFIG_INT( "bitrate.indicator", bitrate_indicator, 0);
 static CONFIG_INT( "hibr.wav.record", cfg_hibr_wav_record, 0);
 
@@ -345,13 +349,18 @@ bitrate_toggle(void* priv, int delta)
 
 
 static int movie_elapsed_time_01s = 0;   // seconds since starting the current movie * 10
+#ifdef CONFIG_200D2
+static uint32_t movie_rec_start_ms = 0;
+#endif
 
 void time_indicator_show()
 {
     if (!get_global_draw())
         return;
+#ifndef CONFIG_200D2
     if (movie_elapsed_time_01s == 0)
         return;
+#endif
 
     lvinfo_display(1,0); //force it to update, else stays frozen until other item updates eg. fps
    
@@ -419,8 +428,13 @@ static LVINFO_UPDATE_FUNC(time_indicator_update)
 {
     LVINFO_BUFFER(8);
 
+#ifdef CONFIG_200D2
+    if (!is_movie_mode() && !RECORDING_H264)
+        return;
+#else
     if (!is_movie_mode())
         return;
+#endif
 
     if (!time_indicator)
         return;
@@ -428,13 +442,17 @@ static LVINFO_UPDATE_FUNC(time_indicator_update)
     #ifdef FEATURE_REC_INDICATOR
     if (RECORDING_H264 && !gui_menu_shown() )
     {
+#ifdef CONFIG_200D2
+    int elapsed_01s = movie_rec_start_ms ? (int)((uint32_t)(get_ms_clock() - movie_rec_start_ms) / 100) : movie_elapsed_time_01s;
+    movie_elapsed_time_01s = elapsed_01s;
+#endif
 
     // time until filling the card
     // in "movie_elapsed_time_01s" seconds, the camera saved "movie_bytes_written_32k"x32kbytes, and there are left "free_space_32k"x32kbytes
-    int time_cardfill = movie_elapsed_time_01s * get_free_space_32k(get_shooting_card()) / movie_bytes_written_32k / 10;
+    int time_cardfill = movie_bytes_written_32k ? (int)((int64_t)movie_elapsed_time_01s * get_free_space_32k(get_shooting_card()) / movie_bytes_written_32k / 10) : 0;
 
     // time until 4 GB
-    int time_4gb = movie_elapsed_time_01s * (4 * 1024 * 1024 / 32 - movie_bytes_written_32k) / movie_bytes_written_32k / 10;
+    int time_4gb = movie_bytes_written_32k ? (int)((int64_t)movie_elapsed_time_01s * (4 * 1024 * 1024 / 32 - movie_bytes_written_32k) / movie_bytes_written_32k / 10) : 0;
 
     // what to display
     int dispvalue = time_indicator == 1 ? movie_elapsed_time_01s / 10:
@@ -448,7 +466,7 @@ static LVINFO_UPDATE_FUNC(time_indicator_update)
         dispvalue / 60,
         dispvalue % 60
     );
-    item->color_fg = time_4gb < time_indic_warning ? time_indic_font : COLOR_WHITE;
+    item->color_fg = (movie_bytes_written_32k && time_4gb < time_indic_warning) ? time_indic_font : COLOR_WHITE;
     }
     #endif
 }
@@ -586,7 +604,9 @@ static struct menu_entry wav_menus[] = {
             },
 };
 #endif
+#endif // FEATURE_NITRATE
 
+#if defined(FEATURE_NITRATE) || defined(FEATURE_REC_INDICATOR)
 static struct menu_entry mov_tweak_menus[] = {
 #ifdef FEATURE_REC_INDICATOR
     {
@@ -613,7 +633,9 @@ static struct lvinfo_item info_item[] = {
 static void bitrate_init()
 {
     lvinfo_add_item(info_item);
+#ifdef FEATURE_NITRATE
     menu_add( "Movie", mov_menus, COUNT(mov_menus) );
+#endif
     menu_add( "Movie Tweaks", mov_tweak_menus, COUNT(mov_tweak_menus) );
     #ifdef FEATURE_NITRATE_WAV_RECORD
     menu_add( "Audio", wav_menus, COUNT(wav_menus) );
@@ -625,31 +647,73 @@ INIT_FUNC(__FILE__, bitrate_init);
 static void
 bitrate_task( void* unused )
 {
+#ifdef FEATURE_NITRATE
     cbr_init();
+#endif
 
+#ifdef CONFIG_200D2
+    static int prev_sec = -1;
+#endif
     TASK_LOOP
     {
 
         if (RECORDING_H264)
         {
+#ifdef CONFIG_200D2
+            if (movie_rec_start_ms == 0)
+            {
+                movie_rec_start_ms = (uint32_t)get_ms_clock();
+                if (movie_rec_start_ms == 0) movie_rec_start_ms = 1;
+                prev_sec = -1;
+            }
+            uint32_t elapsed_ms = (uint32_t)get_ms_clock() - movie_rec_start_ms;
+            movie_elapsed_time_01s = (int)(elapsed_ms / 100);
+            int sec = (int)(elapsed_ms / 1000);
+            if (sec != prev_sec)
+            {
+                prev_sec = sec;
+                measure_bitrate();
+                #ifdef FEATURE_REC_INDICATOR
+                movie_indicators_show();
+                #endif
+            }
+            msleep(200);
+#else
             /* uses a bit of CPU, but it's precise */
             wait_till_next_second();
             movie_elapsed_time_01s += 10;
             measure_bitrate();
+#ifdef FEATURE_NITRATE
             BMP_LOCK( show_mvr_buffer_status(); )
+#endif
             #ifdef FEATURE_REC_INDICATOR
             movie_indicators_show();
             #endif
+#endif
         }
         else
         {
+#ifdef CONFIG_200D2
+            if (movie_rec_start_ms != 0)
+            {
+                movie_rec_start_ms = 0;
+                prev_sec = -1;
+                movie_elapsed_time_01s = 0;
+                if (lv && !gui_menu_shown())
+                    lens_display_set_dirty();
+            }
+            msleep(200);
+#else
             movie_elapsed_time_01s = 0;
+#ifdef FEATURE_NITRATE
             bitrate_set();
+#endif
             msleep(1000);
+#endif
         }
     }
 }
 
 TASK_CREATE("bitrate_task", bitrate_task, 0, 0x1d, 0x1000 );
 
-#endif // FEATURE_NITRATE
+#endif // FEATURE_NITRATE || FEATURE_REC_INDICATOR

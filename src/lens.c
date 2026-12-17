@@ -1349,7 +1349,9 @@ PROP_HANDLER( PROP_MVR_REC_START )
     extern int ml_started;
     if (!ml_started) return;
 
+    #ifndef CONFIG_200D2
     mvr_rec_start_shoot(buf[0]);
+    #endif
     
     #ifdef FEATURE_MOVIE_LOGGING
     mvr_create_logfile( *(unsigned*) buf );
