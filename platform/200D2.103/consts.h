@@ -114,3 +114,13 @@ extern int winsys_bmp_dirty_bit_neg;
 #define GUIMODE_Q_UNAVI             0x18
 #define GUIMODE_FLASH_AE            0x22
 #define GUIMODE_PICQ                6
+
+/* Stage 7: DIGIC 8 EDMAC & LiveView RAW (verified in gang100.bin Engine::Edmac.c & Mem1Path.c) */
+#define EDMAC_CHANNEL_TABLE         0xE103D860U /* 77 entries of { uint32_t mmio_base; uint32_t caps_flags; } */
+#define NUM_EDMAC_CHANNELS          77
+#define RAW_LV_EDMAC_CHANNEL        3           /* Mem1Path LV RAW write channel (0xD0420200, conn 5) */
+#define RAW_LV_EDMAC_CHANNEL_ADDR   0xD0420200U /* EDMAC_CHANNEL_TABLE[3].mmio_base */
+#define MEM1PATH_STRUCT_ADDR        0x00017CFCU /* LiveViewDrive::Mem1Path.c control block */
+#define RAW_LV_BUFFER_ADDR          (*(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x58U)) /* 0x17D54 */
+#define RAW_LV_WIDTH                (*(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x10U)) /* 0x17D0C */
+#define RAW_LV_HEIGHT               (*(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x14U)) /* 0x17D10 */

@@ -29,4 +29,7 @@
 /** Enable StateObject hooks (EVF_STATE at 0x8640) */
 #define CONFIG_STATE_OBJECT_HOOKS
 
+/** Stage 7 prep: DIGIC 8 EDMAC 77-channel table (0xE103D860); keep MEMCPY/RAW off until verified */
+#define CONFIG_EDMAC_NUM_CHANNELS   77
+
 #endif /* _PLATFORM_INTERNALS_H_ */

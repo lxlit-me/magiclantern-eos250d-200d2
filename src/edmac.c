@@ -2,6 +2,18 @@
 #include "dryos.h"
 #include "edmac.h"
 
+#if defined(CONFIG_200D2)
+struct edmac_d8_entry
+{
+    uint32_t mmio_base;
+    uint32_t caps_flags;
+};
+
+static inline const struct edmac_d8_entry *edmac_d8_table(void)
+{
+    return (const struct edmac_d8_entry *)EDMAC_CHANNEL_TABLE;
+}
+#else
 #define WRITE(x) (x)
 #define READ(x)  (0x80000000 | (x))
 
@@ -50,7 +62,145 @@ static uint32_t edmac_chanlist[] =
 /* http://www.magiclantern.fm/forum/index.php?topic=6740 */
 static uint32_t write_edmacs[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x21};
 static uint32_t read_edmacs[]  = {0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x28, 0x29, 0x2A, 0x2B};
+#endif
 
+#if defined(CONFIG_200D2)
+uint32_t edmac_get_dir(uint32_t channel)
+{
+    if (channel >= NUM_EDMAC_CHANNELS)
+    {
+        return EDMAC_DIR_UNUSED;
+    }
+
+    uint32_t caps = edmac_d8_table()[channel].caps_flags;
+    if (caps & 1U)
+    {
+        return EDMAC_DIR_WRITE;
+    }
+    if (caps & 2U)
+    {
+        return EDMAC_DIR_READ;
+    }
+    return EDMAC_DIR_UNUSED;
+}
+
+uint32_t edmac_channel_to_index(uint32_t channel)
+{
+    uint32_t dir = edmac_get_dir(channel);
+    if (dir == EDMAC_DIR_UNUSED)
+    {
+        return (uint32_t)-1;
+    }
+
+    uint32_t idx = 0;
+    for (uint32_t ch = 0; ch < channel; ch++)
+    {
+        if (edmac_get_dir(ch) == dir)
+        {
+            idx++;
+        }
+    }
+    return idx;
+}
+
+uint32_t edmac_index_to_channel(uint32_t index, uint32_t direction)
+{
+    if (direction != EDMAC_DIR_READ && direction != EDMAC_DIR_WRITE)
+    {
+        return (uint32_t)-1;
+    }
+
+    uint32_t seen = 0;
+    for (uint32_t ch = 0; ch < NUM_EDMAC_CHANNELS; ch++)
+    {
+        if (edmac_get_dir(ch) == direction)
+        {
+            if (seen == index)
+            {
+                return ch;
+            }
+            seen++;
+        }
+    }
+    return (uint32_t)-1;
+}
+
+uint32_t edmac_get_base(uint32_t channel)
+{
+    if (channel >= NUM_EDMAC_CHANNELS)
+    {
+        return (uint32_t)-1;
+    }
+
+    return edmac_d8_table()[channel].mmio_base;
+}
+
+uint32_t edmac_get_channel(uint32_t mmio_addr)
+{
+    const struct edmac_d8_entry *tbl = edmac_d8_table();
+    for (uint32_t ch = 0; ch < NUM_EDMAC_CHANNELS; ch++)
+    {
+        if (tbl[ch].mmio_base == mmio_addr)
+        {
+            return ch;
+        }
+    }
+    return 0xFFFFFFFFU;
+}
+
+/* On DIGIC 8 (200D2), 0xD04xxxxx EDMAC MMIO registers are directly CPU-readable */
+uint32_t edmac_get_state(uint32_t channel)
+{
+    uint32_t base = edmac_get_base(channel);
+    if (base == (uint32_t)-1)
+    {
+        return (uint32_t)-1;
+    }
+    return (MEM(base + 0xC4U) & 0x80U) ? 1U : 0U;
+}
+
+uint32_t edmac_get_flags(uint32_t channel)
+{
+    uint32_t base = edmac_get_base(channel);
+    if (base == (uint32_t)-1)
+    {
+        return (uint32_t)-1;
+    }
+    return MEM(base + 0x2CU);
+}
+
+uint32_t edmac_get_address(uint32_t channel)
+{
+    uint32_t base = edmac_get_base(channel);
+    if (base == (uint32_t)-1)
+    {
+        return (uint32_t)-1;
+    }
+    return MEM(base + 0xA0U);
+}
+
+uint32_t edmac_get_pointer(uint32_t channel)
+{
+    return edmac_get_address(channel);
+}
+
+uint32_t edmac_get_length(uint32_t channel)
+{
+    uint32_t base = edmac_get_base(channel);
+    if (base == (uint32_t)-1)
+    {
+        return (uint32_t)-1;
+    }
+    return MEM(base + 0x50U);
+}
+
+uint32_t edmac_get_connection(uint32_t channel, uint32_t direction)
+{
+    (void)channel;
+    (void)direction;
+    return 0xFFU;
+}
+#else
 // Looks up supplied channel in read_edmacs[] or write_edmacs[],
 // returns the index within that array if found,
 // -1 if not.
@@ -282,6 +432,7 @@ uint32_t edmac_get_connection(uint32_t channel, uint32_t direction)
     }
     return shamem_read(addr);
 }
+#endif
 
 int edmac_fix_off1(int32_t off)
 {
@@ -310,6 +461,25 @@ int edmac_fix_off2(int32_t off)
 struct edmac_info edmac_get_info(uint32_t channel)
 {
     uint32_t base = edmac_get_base(channel);
+#if defined(CONFIG_200D2)
+    if (base == (uint32_t)-1)
+    {
+        return (struct edmac_info){0};
+    }
+    struct edmac_info info = {
+        .xa    = MEM(base + 0x4CU) & 0xFFFFU,
+        .xb    = MEM(base + 0x50U) & 0xFFFFU,
+        .xn    = MEM(base + 0x54U) & 0xFFFFU,
+        .ya    = MEM(base + 0x4CU) >> 16,
+        .yb    = MEM(base + 0x50U) >> 16,
+        .yn    = MEM(base + 0x54U) >> 16,
+        .off1a = edmac_fix_off1(MEM(base + 0x60U)),
+        .off1b = edmac_fix_off1(MEM(base + 0x68U)),
+        .off2a = edmac_fix_off2(MEM(base + 0x64U)),
+        .off2b = edmac_fix_off2(MEM(base + 0x6CU)),
+        .off3  = edmac_fix_off2(MEM(base + 0x70U)),
+    };
+#else
     struct edmac_info info = {
         .xa    = shamem_read(base + 0x14) & 0xFFFF,
         .xb    = shamem_read(base + 0x10) & 0xFFFF,
@@ -323,6 +493,7 @@ struct edmac_info edmac_get_info(uint32_t channel)
         .off2b = edmac_fix_off2(shamem_read(base + 0x1C)),
         .off3  = edmac_fix_off2(shamem_read(base + 0x28)),
     };
+#endif
     return info;
 }
 

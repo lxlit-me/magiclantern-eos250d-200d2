@@ -31,20 +31,10 @@ void _LoadCalendarFromRTC(void *tm, int a, int b, int c)
     if (tm) memset(tm, 0, 36);
     (void)a; (void)b; (void)c;
 }
-void dump_file(const char *name, uint32_t addr, uint32_t size) { (void)name; (void)addr; (void)size; }
-
-/* SRM / MemorySuite placeholders (Stage 2 keeps CONFIG_MEMORY_SRM_NOT_WORKING) */
+/* SRM placeholders (CONFIG_MEMORY_SRM_NOT_WORKING stays enabled; PackMem/ResLock resolved via ROM stubs.S) */
 void *AllocateMemoryResource(size_t s, void (*cb)(void*, void*), void *arg, int d) { (void)s; (void)cb; (void)arg; (void)d; return 0; }
 void *AllocateContinuousMemoryResource(size_t s, void (*cb)(void*, void*), void *arg, int d) { (void)s; (void)cb; (void)arg; (void)d; return 0; }
 void FreeMemoryResource(void *p, int a, int b) { (void)p; (void)a; (void)b; }
-void *CreateMemorySuite(uint32_t a, size_t b, uint32_t c) { (void)a; (void)b; (void)c; return 0; }
-void DeleteMemorySuite(void *s) { (void)s; }
-void *CreateMemoryChunk(uint32_t a, size_t b, uint32_t c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
-int AddMemoryChunk(void *s, void *c) { (void)s; (void)c; return -1; }
-void *GetFirstChunkFromSuite(void *s) { (void)s; return 0; }
-void *GetNextMemoryChunk(void *s, void *c) { (void)s; (void)c; return 0; }
-uint32_t GetMemoryAddressOfMemoryChunk(void *c) { (void)c; return 0; }
-int ConcatMemorySuite(void *dst, void *src) { (void)dst; (void)src; return -1; }
 
 /* Safe Stage 3+ dialog placeholders (property write stub now resolved via ROM stubs.S) */
 void dialog_set_property_str(void *d, int p, const char *s) { (void)d; (void)p; (void)s; }

@@ -135,3 +135,41 @@ THUMB_FN(0xE05DC738, _prop_request_change)    /* +0xCE from prop_register_slave;
 /** State Objects & MVR Dialogs (verified via CreateStateObject & ErrCardApp in gang100.bin) **/
 THUMB_FN(0xE05D8406, StateTransition)         /* stored at stateobj+0x0C in CreateStateObject @ 0xe05d846e */
 THUMB_FN(0xE0894840, ErrCardForLVApp_handler) /* 'ErrCardApp' dialog handler @ 0xe0894841 */
+
+/** Stage 7: PackMem (System::PackMem.c) & Engine Resource Locks (Engine::Ersc.c) **/
+THUMB_FN(0xE00DC7C6, dump_file)               /* LiveViewDrive::EvfCommand.c lv_raw_dump (name, addr, size) */
+THUMB_FN(0xE05DB042, CreateResLockEntry)      /* Engine::Ersc.c (resIds, count); verified via Mem1Path/SantaPath */
+THUMB_FN(0xE05DB126, DeleteResLockEntry)      /* Engine::Ersc.c (lockEntry) */
+THUMB_FN(0xE05DB22A, LockEngineResources)     /* Engine::Ersc.c (lockEntry) */
+THUMB_FN(0xE05DB2C4, UnLockEngineResources)   /* Engine::Ersc.c (lockEntry) */
+
+THUMB_FN(0xE05D95DC, CreateMemorySuite)       /* System::PackMem.c (first_chunk_addr, size, flags) */
+THUMB_FN(0xE05D9350, DeleteMemorySuite)       /* System::PackMem.c "DeleteMemorySuite 0x%x" */
+THUMB_FN(0xE05D8C22, CreateMemoryChunk)       /* System::PackMem.c (addr, size, flags); malloc(0x28) */
+THUMB_FN(0xE05D9100, AddMemoryChunk)          /* System::PackMem.c (suite, chunk) */
+THUMB_FN(0xE05D9156, GetFirstChunkFromSuite)  /* System::PackMem.c (suite) */
+THUMB_FN(0xE05D99A4, GetNextMemoryChunk)      /* System::PackMem.c (suite, chunk) */
+THUMB_FN(0xE05D8F46, GetMemoryAddressOfMemoryChunk) /* System::PackMem.c (chunk) */
+THUMB_FN(0xE05D91CC, ConcatMemorySuite)       /* System::PackMem.c (dst_suite, src_suite) */
+THUMB_FN(0xE055CA3E, SRM_AllocateMemoryResourceFor1stJob) /* RscMgr.c; verified @ 0xE008BF14 ("SRM_AllocateMemoryResourceFor1stJob failed") */
+THUMB_FN(0xE055F734, SRM_FreeMemoryResourceFor1stJob)     /* RscMgr.c; verified @ 0xE008BE3C & 0xE0985580 (buf, 0, 0) */
+THUMB_FN(0xE055C8BE, RscMgr_AllocMemSuite_d8)             /* RscMgr.c Mem ID 14 (32 KB); verified @ 0xE05E7F24 & 0xE05DFC96 */
+THUMB_FN(0xE055F81E, RscMgr_FreeMemSuite_d8)              /* RscMgr.c Mem ID 14 free; verified @ 0xE05E0858 (suite, 0, 0) */
+THUMB_FN(0xE055E3C0, RscMgr_AllocMemSuite15_d8)           /* RscMgr.c Mem ID 15 (multi-MB); verified @ 0xE0056406 & 0xE07B37DE (sz, cbr, &suite, msg) */
+THUMB_FN(0xE055F8F4, RscMgr_FreeMemSuiteUnlock_d8)        /* RscMgr.c Mem ID 15 unlock; verified @ 0xE0056332 & 0xE07B3816 (suite, 0, 0) */
+THUMB_FN(0xE055F7BA, RscMgr_FreeMemSuite15_d8)            /* RscMgr.c Mem ID 15 free; verified @ 0xE005633C & 0xE07B3820 (suite, 0, 0) */
+
+/** Stage 7: DIGIC 8 EDMAC Controller (Engine::Edmac.c, 77-ch table @ 0xE103D860, MMIO 0xD04xxxxx) **/
+THUMB_FN(0xE05C72B0, ConnectWriteEDmac)       /* (ch, conn) — asserts caps bit 0; calls 0xe05c3e2c */
+THUMB_FN(0xE05C72F8, ConnectReadEDmac)        /* (ch, conn) — asserts caps bit 1; calls 0xe05c3e2c */
+THUMB_FN(0xE05C71AA, AbortEDmac)              /* (ch) — writes 0 to [mmio + 0xB4] */
+THUMB_FN(0xE05C7576, edmac_set_addr)          /* (ch, addr) — writes addr to [mmio + 0xA0] */
+THUMB_FN(0xE05C7582, edmac_set_size_d8)       /* (ch, const struct d8_info_0x3c *) — DIGIC 8 size struct (differs from legacy SetEDmac) */
+THUMB_FN(0xE05C7116, _StartEDmac)             /* (ch, flags) — writes 2 to [mmio + 0xB4] */
+THUMB_FN(0xE05C84AC, edmac_set_pack_d8)       /* (ch, cfg_5bytes) — Mem1Path @ 0xe03aa450 */
+THUMB_FN(0xE05C6D30, _RegisterEDmacCompleteCBR) /* (ch, cbr, ctx) — Mem1Path entry; stores [0xA56A4 + ch*8], enables [mmio+0x3C]=1 */
+THUMB_FN(0xE05C7050, UnregisterEDmacCompleteCBR) /* (ch) — disables IRQ and clears [mmio+0x3C]=0 */
+THUMB_FN(0xE07A1AE0, Mem1Path_SIO1_Reset_d8)    /* () — clears [*(0xE07A1B98)+0x134] (0xD0414134) */
+THUMB_FN(0xE07A1AC0, Mem1Path_SIO1_Start_d8)    /* (arg) — writes [0x17CFC+0x04] to 0xD0414134 */
+THUMB_FN(0xE03C926E, Mem1Path_SIO2_Reset_d8)    /* () — clears 0xD041C0B0 (Engine::SantaOut.c) */
+THUMB_FN(0xE03C9250, Mem1Path_SIO2_Start_d8)    /* (arg) — writes [0x17CFC+0x08] to 0xD041C0B0 */

@@ -689,6 +689,384 @@ static MENU_UPDATE_FUNC(image_buf_display)
 }
 #endif
 
+#ifdef CONFIG_200D2
+static int lv_edmac_scan_ch = 3;
+
+static MENU_UPDATE_FUNC(lv_raw_diag_display)
+{
+    uint32_t raw_ptr = RAW_LV_BUFFER_ADDR;
+    uint32_t w = RAW_LV_WIDTH;
+    uint32_t h = RAW_LV_HEIGHT;
+    uint32_t mm = *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x44U);
+    uint32_t edmac3 = 0;
+    uint32_t stat3 = 0;
+
+    if (lv)
+    {
+        edmac3 = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+        stat3 = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+    }
+
+    MENU_SET_VALUE("%dx%d mm:%x", w, h, mm);
+    MENU_SET_HELP("raw:%08x edmac3:%08x st:%08x lv:%d", raw_ptr, edmac3, stat3, lv);
+    if (!lv)
+    {
+        MENU_SET_WARNING(MENU_WARN_INFO, "Enter LiveView to read EDMAC1-8 MMIO safely.");
+    }
+}
+
+static MENU_UPDATE_FUNC(lv_edmac_ch_display)
+{
+    uint32_t ch = (uint32_t)lv_edmac_scan_ch;
+    if (!lv)
+    {
+        MENU_SET_VALUE("lv=0 (ch %d)", (int)ch);
+        MENU_SET_HELP("Enter LiveView before reading 0xD0420xxx EDMAC registers.");
+        return;
+    }
+
+    uint32_t mmio = edmac_get_base(ch);
+    uint32_t ptr = edmac_get_pointer(ch);
+    uint32_t st = edmac_get_state(ch);
+    uint32_t c4 = *(volatile uint32_t *)(mmio + 0xC4U);
+    uint32_t fl = edmac_get_flags(ch);
+    struct edmac_info einfo = edmac_get_info(ch);
+
+    MENU_SET_VALUE("p:%08x %dx%d s:%x", ptr, einfo.xb, einfo.yb, st);
+    MENU_SET_HELP("ch%d %08x c4:%08x fl:%08x xa:%d ya:%d xn:%d yn:%d",
+                  (int)ch, mmio, c4, fl, einfo.xa, einfo.ya, einfo.xn, einfo.yn);
+}
+
+static MENU_UPDATE_FUNC(lv_mem1_dims_display)
+{
+    const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+    MENU_SET_VALUE("%dx%d / %dx%d", m[0x18/4], m[0x1C/4], m[0x20/4], m[0x24/4]);
+    MENU_SET_HELP("m0:%x f28:%x 2c:%dx%d 34:%dx%d f3c:%x",
+                  m[0], m[0x28/4], m[0x2C/4], m[0x30/4], m[0x34/4], m[0x38/4], m[0x3C/4]);
+}
+
+static MENU_UPDATE_FUNC(lv_mem1_ctrl_display)
+{
+    const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+    uint32_t ee14 = *(volatile uint32_t *)0x0000EE14U;
+    uint32_t b0bcc = *(volatile uint32_t *)0x000B0BCCU;
+    MENU_SET_VALUE("f0c:%x init:%x ee14:%08x", m[0x0C/4], m[0x50/4], ee14);
+    MENU_SET_HELP("b0bcc:%08x p64:[%x %x %x %x %x]",
+                  b0bcc, m[0x64/4], m[0x68/4], m[0x6C/4], m[0x70/4], m[0x74/4]);
+}
+
+static void lv_edmac_log_line(FILE *f, const char *s)
+{
+    if (f && s)
+    {
+        FIO_WriteFile(f, s, strlen(s));
+    }
+}
+
+static MENU_SELECT_FUNC(lv_edmac_save_log_select)
+{
+    if (!lv)
+    {
+        NotifyBox(2000, "Enter LiveView first (lv=0)!");
+        return;
+    }
+
+    FIO_CreateDirectory("ML/LOGS");
+    FILE *f = FIO_CreateFile("ML/LOGS/edmac_scan.txt");
+    if (!f)
+    {
+        NotifyBox(2000, "Failed to open B:/ML/LOGS/edmac_scan.txt");
+        return;
+    }
+
+    char line[256];
+    const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+    uint32_t ee14 = *(volatile uint32_t *)0x0000EE14U;
+    uint32_t b0bcc = *(volatile uint32_t *)0x000B0BCCU;
+
+    snprintf(line, sizeof(line), "=== 200D2 LV EDMAC 1-8 & Mem1Path Scan (lv=%d) ===\n", lv);
+    lv_edmac_log_line(f, line);
+
+    for (uint32_t ch = 1; ch <= 8; ch++)
+    {
+        uint32_t mmio = edmac_get_base(ch);
+        uint32_t ptr = edmac_get_pointer(ch);
+        uint32_t st = edmac_get_state(ch);
+        uint32_t c4 = *(volatile uint32_t *)(mmio + 0xC4U);
+        uint32_t fl = edmac_get_flags(ch);
+        struct edmac_info einfo = edmac_get_info(ch);
+        snprintf(line, sizeof(line),
+                 "ch%d mmio=%08x ptr=%08x st=%d c4=%08x fl=%08x xb=%d yb=%d xa=%d ya=%d xn=%d yn=%d\n",
+                 (int)ch, mmio, ptr, (int)st, c4, fl,
+                 einfo.xb, einfo.yb, einfo.xa, einfo.ya, einfo.xn, einfo.yn);
+        lv_edmac_log_line(f, line);
+    }
+
+    snprintf(line, sizeof(line),
+             "Mem1Path 0x17CFC: m0=%08x +04=%x +08=%x +0c=%08x +10=%dx%d +18=%dx%d +20=%dx%d +28=%x +2c=%dx%d +34=%dx%d +3c=%x\n",
+             m[0], m[1], m[2], m[0x0C/4], (int)m[0x10/4], (int)m[0x14/4], (int)m[0x18/4], (int)m[0x1C/4],
+             (int)m[0x20/4], (int)m[0x24/4], m[0x28/4], (int)m[0x2C/4], (int)m[0x30/4], (int)m[0x34/4], (int)m[0x38/4], m[0x3C/4]);
+    lv_edmac_log_line(f, line);
+
+    snprintf(line, sizeof(line),
+             "Mem1Path ctrl: +40=%08x +44=%08x +48=%08x +4c=%08x +50=%08x +54=%08x +58=%08x +5c=%08x +60=%08x\n",
+             m[0x40/4], m[0x44/4], m[0x48/4], m[0x4C/4], m[0x50/4], m[0x54/4], m[0x58/4], m[0x5C/4], m[0x60/4]);
+    lv_edmac_log_line(f, line);
+
+    snprintf(line, sizeof(line),
+             "Mem1Path +64: [%08x %08x %08x %08x %08x] ee14=%08x b0bcc=%08x\n",
+             m[0x64/4], m[0x68/4], m[0x6C/4], m[0x70/4], m[0x74/4], ee14, b0bcc);
+    lv_edmac_log_line(f, line);
+
+    FIO_CloseFile(f);
+    NotifyBox(2000, "Saved B:/ML/LOGS/edmac_scan.txt");
+}
+
+extern void edmac_set_addr(uint32_t channel, uint32_t addr);
+extern void edmac_set_size_d8(uint32_t channel, const void *d8_info_0x3c);
+extern void _StartEDmac(uint32_t channel, uint32_t flags);
+extern void edmac_set_pack_d8(uint32_t channel, const void *cfg_5bytes);
+extern int GetFreeMemForAllocateMemory(void);
+extern int GetFreeMemForMalloc(void);
+extern int GetSizeOfMaxRegion(int *max_region);
+extern int RscMgr_AllocMemSuite15_d8(uint32_t size, void (*cbr)(void **dst_ptr, struct memSuite *suite), struct memSuite **dst_ptr, uint32_t msg_id);
+extern void RscMgr_FreeMemSuiteUnlock_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
+extern void RscMgr_FreeMemSuite15_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
+extern void Mem1Path_SIO1_Reset_d8(void);
+extern void Mem1Path_SIO1_Start_d8(uint32_t arg);
+extern void Mem1Path_SIO2_Reset_d8(void);
+extern void Mem1Path_SIO2_Start_d8(uint32_t arg);
+
+static struct semaphore *srm_lv_test_sem = 0;
+
+static void rsc_lv_suite_cbr(void **dst_ptr, struct memSuite *suite)
+{
+    if (dst_ptr)
+    {
+        *dst_ptr = (void *)suite;
+    }
+    if (srm_lv_test_sem)
+    {
+        give_semaphore(srm_lv_test_sem);
+    }
+}
+
+static void lv_dump_one_raw_task(void *priv, int unused)
+{
+    (void)priv;
+    (void)unused;
+
+    if (!lv)
+    {
+        NotifyBox(2500, "Enter LiveView first (lv=0)!");
+        return;
+    }
+
+    const volatile uint32_t *m = (const volatile uint32_t *)MEM1PATH_STRUCT_ADDR;
+    uint32_t init50 = m[0x50 / 4];
+    if (init50 != 1U)
+    {
+        NotifyBox(2500, "Mem1Path not ready (+0x50=%x)", init50);
+        return;
+    }
+
+    uint32_t w = m[0x18 / 4];
+    uint32_t h = m[0x1C / 4];
+    if (!w || !h)
+    {
+        w = 2096U;
+        h = 1164U;
+    }
+    uint32_t raw_size = (w * h * 7U) / 4U;
+
+    int free_alloc = GetFreeMemForAllocateMemory();
+    int free_malloc = GetFreeMemForMalloc();
+    int max_region = 0;
+    GetSizeOfMaxRegion(&max_region);
+
+    FIO_CreateDirectory("ML/LOGS");
+
+    if (!srm_lv_test_sem)
+    {
+        srm_lv_test_sem = create_named_semaphore("srm_lv_diag", SEM_CREATE_LOCKED);
+    }
+    if (!srm_lv_test_sem)
+    {
+        NotifyBox(3000, "Failed to create SRM semaphore");
+        return;
+    }
+
+    /* DIGIC 8 RscMgr Mem ID 15 (0xE055E3C0): supports multi-MB contiguous allocations.
+     * Try msg_id=4 first (Warp::CaptureCmd.c / Device::RomCmd.c), fallback to msg_id=11 (6MB path). */
+    void *buf = 0;
+    struct memSuite *rsc_suite = 0;
+    int rsc_ret = 0;
+    int rsc_sem_err = -1;
+    uint32_t msg_used = 4U;
+    int num_chunks = 0;
+    int suite_size = 0;
+    int chunk_size = 0;
+    void *chunk_addr = 0;
+
+    static const uint32_t try_msgs[2] = { 4U, 11U };
+    for (int m_idx = 0; m_idx < 2; m_idx++)
+    {
+        msg_used = try_msgs[m_idx];
+        rsc_suite = 0;
+        while (take_semaphore_now(srm_lv_test_sem) == 0) {}
+        rsc_ret = RscMgr_AllocMemSuite15_d8(raw_size + 64U, rsc_lv_suite_cbr, &rsc_suite, msg_used);
+        rsc_sem_err = take_semaphore(srm_lv_test_sem, 1000);
+        if (!rsc_sem_err && rsc_suite)
+        {
+            num_chunks = GetNumberOfChunks(rsc_suite);
+            suite_size = GetSizeOfMemorySuite(rsc_suite);
+            struct memChunk *chunk = GetFirstChunkFromSuite(rsc_suite);
+            if (chunk)
+            {
+                chunk_size = GetSizeOfMemoryChunk(chunk);
+                chunk_addr = GetMemoryAddressOfMemoryChunk(chunk);
+            }
+            if (num_chunks == 1 && chunk_addr && chunk_size >= (int)(raw_size + 64U))
+            {
+                buf = chunk_addr;
+                break;
+            }
+            /* Unsuitable chunk geometry: free cleanly before trying next msg */
+            RscMgr_FreeMemSuiteUnlock_d8(rsc_suite, 0, 0);
+            RscMgr_FreeMemSuite15_d8(rsc_suite, 0, 0);
+            rsc_suite = 0;
+        }
+    }
+
+    if (!buf)
+    {
+        FILE *lf = FIO_CreateFile("ML/LOGS/lv_raw_log.txt");
+        if (lf)
+        {
+            char line[256];
+            snprintf(line, sizeof(line),
+                     "RSC15 FAILED msg=%d rsc_ret=%08x sem_err=%d suite=%08x chunks=%d s_sz=%d c_sz=%d c_addr=%08x\n",
+                     (int)msg_used, (uint32_t)rsc_ret, rsc_sem_err, (uint32_t)(uintptr_t)rsc_suite,
+                     num_chunks, suite_size, chunk_size, (uint32_t)(uintptr_t)chunk_addr);
+            lv_edmac_log_line(lf, line);
+            snprintf(line, sizeof(line),
+                     "INFO w=%d h=%d raw_size=%d alloc_free=%d max_region=%d malloc_free=%d\n",
+                     (int)w, (int)h, (int)raw_size, free_alloc, max_region, free_malloc);
+            lv_edmac_log_line(lf, line);
+            FIO_CloseFile(lf);
+        }
+        NotifyBox(3500, "Rsc15 fail msg=%d err=%d ch=%d sz=%dK",
+                  (int)msg_used, rsc_sem_err, num_chunks, chunk_size / 1024);
+        return;
+    }
+
+    uint32_t dma_addr = (uint32_t)(uintptr_t)UNCACHEABLE((((uintptr_t)buf) + 63U) & ~((uintptr_t)63U));
+    memset((void *)(uintptr_t)dma_addr, 0, raw_size);
+
+    uint32_t d8_desc[15];
+    memset(d8_desc, 0, sizeof(d8_desc));
+    d8_desc[0x24 / 4] = (w * 7U) >> 2;
+    d8_desc[0x30 / 4] = h - 1U;
+
+    uint32_t m04 = m[0x04 / 4];
+    uint32_t m08 = m[0x08 / 4];
+    uint32_t m0c = m[0x0C / 4];
+    uint32_t sio1_en = *(volatile uint32_t *)0xD041412CU;
+    uint32_t sio2_en = *(volatile uint32_t *)0xD041C0A8U;
+    uint32_t ptr_before = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+    uint32_t c4_before = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+
+    *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x40U) = 1U;
+    *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x58U) = dma_addr;
+    edmac_set_pack_d8(RAW_LV_EDMAC_CHANNEL, (const void *)(MEM1PATH_STRUCT_ADDR + 0x64U));
+    edmac_set_size_d8(RAW_LV_EDMAC_CHANNEL, d8_desc);
+    edmac_set_addr(RAW_LV_EDMAC_CHANNEL, dma_addr);
+    AbortEDmac(RAW_LV_EDMAC_CHANNEL);
+    _StartEDmac(RAW_LV_EDMAC_CHANNEL, m0c);
+    Mem1Path_SIO1_Reset_d8();
+    Mem1Path_SIO1_Start_d8(m04);
+    Mem1Path_SIO2_Reset_d8();
+    Mem1Path_SIO2_Start_d8(m08);
+
+    uint32_t c4_start = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+    uint32_t ptr_start = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+    uint32_t t0 = (uint32_t)get_ms_clock();
+    uint32_t c4_cur = c4_start;
+    uint32_t ptr_cur = ptr_start;
+    uint32_t c4_max = c4_start;
+
+    for (int i = 0; i < 100; i++)
+    {
+        msleep(5);
+        c4_cur = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+        ptr_cur = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+        c4_max |= c4_cur;
+        if (i >= 10 && (c4_cur & 0xC0U) == 0U && ptr_cur != dma_addr)
+        {
+            break;
+        }
+    }
+    uint32_t elapsed_ms = (uint32_t)get_ms_clock() - t0;
+
+    Mem1Path_SIO1_Reset_d8();
+    Mem1Path_SIO2_Reset_d8();
+    AbortEDmac(RAW_LV_EDMAC_CHANNEL);
+    *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x40U) = 0U;
+    *(volatile uint32_t *)(MEM1PATH_STRUCT_ADDR + 0x58U) = 0U;
+
+    uint32_t c4_after = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+    uint32_t ptr_after = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+    const volatile uint32_t *wptr = (const volatile uint32_t *)(uintptr_t)dma_addr;
+    uint32_t w0 = wptr[0], w1 = wptr[1], w2 = wptr[2], w3 = wptr[3];
+    uint32_t wmid = wptr[(raw_size / 8U)];
+
+    FILE *rf = FIO_CreateFile("ML/LOGS/lv_raw.mmr");
+    int written = -1;
+    if (rf)
+    {
+        written = FIO_WriteFile(rf, (const void *)(uintptr_t)dma_addr, raw_size);
+        FIO_CloseFile(rf);
+    }
+
+    FILE *lf = FIO_CreateFile("ML/LOGS/lv_raw_log.txt");
+    if (lf)
+    {
+        char line[256];
+        snprintf(line, sizeof(line),
+                 "w=%d h=%d size=%d written=%d msg=%d rsc_ret=%08x suite=%08x ch=%d s_sz=%d c_sz=%d\n",
+                 (int)w, (int)h, (int)raw_size, written, (int)msg_used,
+                 (uint32_t)rsc_ret, (uint32_t)(uintptr_t)rsc_suite, num_chunks, suite_size, chunk_size);
+        lv_edmac_log_line(lf, line);
+        snprintf(line, sizeof(line),
+                 "alloc_free=%d max_region=%d malloc_free=%d buf=%08x dma=%08x m04=%08x m08=%08x m0c=%08x sio=%x/%x\n",
+                 free_alloc, max_region, free_malloc, (uint32_t)(uintptr_t)buf, dma_addr,
+                 m04, m08, m0c, sio1_en, sio2_en);
+        lv_edmac_log_line(lf, line);
+        snprintf(line, sizeof(line),
+                 "ptr_before=%08x ptr_start=%08x ptr_cur=%08x ptr_after=%08x\n",
+                 ptr_before, ptr_start, ptr_cur, ptr_after);
+        lv_edmac_log_line(lf, line);
+        snprintf(line, sizeof(line),
+                 "c4_before=%08x c4_start=%08x c4_max=%08x c4_cur=%08x c4_after=%08x elapsed_ms=%d\n",
+                 c4_before, c4_start, c4_max, c4_cur, c4_after, (int)elapsed_ms);
+        lv_edmac_log_line(lf, line);
+        snprintf(line, sizeof(line),
+                 "words=[%08x %08x %08x %08x] mid=%08x\n",
+                 w0, w1, w2, w3, wmid);
+        lv_edmac_log_line(lf, line);
+        FIO_CloseFile(lf);
+    }
+
+    if (rsc_suite)
+    {
+        RscMgr_FreeMemSuiteUnlock_d8(rsc_suite, 0, 0);
+        RscMgr_FreeMemSuite15_d8(rsc_suite, 0, 0);
+    }
+    NotifyBox(3500, "LV RAW %s (%d ms) w0=%08x ptr=%08x",
+              (written == (int)raw_size) ? "OK" : "ERR", (int)elapsed_ms, w0, ptr_cur);
+}
+#endif
+
 static MENU_UPDATE_FUNC(shuttercount_display)
 {
 #if defined(CONFIG_DIGIC_8X)
@@ -1103,6 +1481,50 @@ static struct menu_entry debug_menus[] = {
         .icon_type = IT_ALWAYS_ON,
         .help = "Display the image buffer sizes (LiveView and Craw).",
         //.essential = 0,
+    },
+#endif
+#ifdef CONFIG_200D2
+    {
+        .name = "LV RAW Diag",
+        .update = lv_raw_diag_display,
+        .select = menu_open_submenu,
+        .submenu_width = 710,
+        .icon_type = IT_ALWAYS_ON,
+        .help = "Read-only Mem1Path (0x17CFC) & EDMAC 1-8 (0xD0420xxx) diagnostics.",
+        .children = (struct menu_entry[]) {
+            {
+                .name = "EDMAC Ch (1-8)",
+                .priv = &lv_edmac_scan_ch,
+                .min = 1,
+                .max = 8,
+                .update = lv_edmac_ch_display,
+                .help = "Cycle ch 1..8 (0xD0420000..0xD0420700) in LiveView.",
+            },
+            {
+                .name = "Mem1Path Dims",
+                .update = lv_mem1_dims_display,
+                .icon_type = IT_ALWAYS_ON,
+                .help = "Read-only Mem1Path dimension tables [0x17CFC+0x18..0x3C].",
+            },
+            {
+                .name = "Mem1Path Ctrl",
+                .update = lv_mem1_ctrl_display,
+                .icon_type = IT_ALWAYS_ON,
+                .help = "Read-only Mem1Path flags/+64 table & 0xEE14 / 0xB0BCC.",
+            },
+            {
+                .name = "Save EDMAC 1-8 Log",
+                .select = lv_edmac_save_log_select,
+                .help = "Write ch 1..8 & Mem1Path snapshot to B:/ML/LOGS/edmac_scan.txt.",
+            },
+            {
+                .name = "Dump 1 LV RAW Frame",
+                .priv = lv_dump_one_raw_task,
+                .select = run_in_separate_task,
+                .help = "Capture 1 2096x1164 .mmr frame via EDMAC ch3 to B:/ML/LOGS/lv_raw.mmr.",
+            },
+            MENU_EOL
+        },
     },
 #endif
 #ifdef FEATURE_SHOW_SHUTTER_COUNT
