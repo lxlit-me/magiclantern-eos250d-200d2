@@ -1065,6 +1065,131 @@ static void lv_dump_one_raw_task(void *priv, int unused)
     NotifyBox(3500, "LV RAW %s (%d ms) w0=%08x ptr=%08x",
               (written == (int)raw_size) ? "OK" : "ERR", (int)elapsed_ms, w0, ptr_cur);
 }
+
+static void raw_lv_burst_test_task(void *priv, int unused)
+{
+    (void)priv;
+    (void)unused;
+
+    if (!lv)
+    {
+        NotifyBox(2500, "Enter LiveView first (lv=0)!");
+        return;
+    }
+
+    int free_before = GetFreeMemForAllocateMemory();
+    int malloc_before = GetFreeMemForMalloc();
+
+    raw_lv_request();
+
+    int enabled = raw_lv_enabled();
+    uint32_t dma_addr = raw_info.buffer ? (uint32_t)(uintptr_t)UNCACHEABLE(raw_info.buffer) : 0U;
+
+    uint32_t f_elapsed[5] = {0};
+    uint32_t f_c4_max[5] = {0};
+    uint32_t f_c4_after[5] = {0};
+    uint32_t f_ptr[5] = {0};
+    uint32_t f_w0[5] = {0};
+    uint32_t f_wmid[5] = {0};
+
+    if (enabled && dma_addr)
+    {
+        volatile uint32_t *uncached = (volatile uint32_t *)(uintptr_t)dma_addr;
+        uint32_t mid_idx = raw_info.frame_size ? (raw_info.frame_size / 8U) : 0U;
+
+        for (int f = 0; f < 5; f++)
+        {
+            uncached[0] = 0U;
+            if (mid_idx)
+            {
+                uncached[mid_idx] = 0U;
+            }
+
+            uint32_t t0 = (uint32_t)get_ms_clock();
+            raw_lv_vsync();
+
+            uint32_t c4_cur = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+            uint32_t c4_max = c4_cur;
+            uint32_t ptr_cur = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+
+            for (int i = 0; i < 100; i++)
+            {
+                msleep(5);
+                c4_cur = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+                ptr_cur = edmac_get_pointer(RAW_LV_EDMAC_CHANNEL);
+                c4_max |= c4_cur;
+                if (i >= 10 && (c4_cur & 0xC0U) == 0U && ptr_cur != dma_addr)
+                {
+                    break;
+                }
+            }
+            uint32_t elapsed_ms = (uint32_t)get_ms_clock() - t0;
+
+            Mem1Path_SIO1_Reset_d8();
+            Mem1Path_SIO2_Reset_d8();
+            AbortEDmac(RAW_LV_EDMAC_CHANNEL);
+
+            f_elapsed[f] = elapsed_ms;
+            f_c4_max[f] = c4_max;
+            f_c4_after[f] = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+            f_ptr[f] = ptr_cur;
+            f_w0[f] = uncached[0];
+            f_wmid[f] = mid_idx ? uncached[mid_idx] : 0U;
+
+            if (f < 4)
+            {
+                msleep(40);
+            }
+        }
+    }
+
+    raw_lv_release();
+
+    int enabled_after = raw_lv_enabled();
+    uint32_t buf_after = (uint32_t)(uintptr_t)raw_info.buffer;
+    int free_after = GetFreeMemForAllocateMemory();
+    int malloc_after = GetFreeMemForMalloc();
+
+    FIO_CreateDirectory("ML/LOGS");
+    FILE *lf = FIO_CreateFile("ML/LOGS/raw_lv_burst.txt");
+    if (lf)
+    {
+        char line[256];
+        snprintf(line, sizeof(line),
+                 "raw_lv_burst enabled=%d dma=%08x w=%d h=%d pitch=%d size=%d\n",
+                 enabled, dma_addr, (int)raw_info.width, (int)raw_info.height,
+                 (int)raw_info.pitch, (int)raw_info.frame_size);
+        lv_edmac_log_line(lf, line);
+
+        if (enabled && dma_addr)
+        {
+            for (int f = 0; f < 5; f++)
+            {
+                snprintf(line, sizeof(line),
+                         "frame=%d elapsed_ms=%d c4_max=%08x c4_after=%08x ptr=%08x w0=%08x wmid=%08x\n",
+                         f, (int)f_elapsed[f], f_c4_max[f], f_c4_after[f], f_ptr[f], f_w0[f], f_wmid[f]);
+                lv_edmac_log_line(lf, line);
+            }
+        }
+
+        snprintf(line, sizeof(line),
+                 "teardown enabled=%d buf=%08x alloc_free_before=%d alloc_free_after=%d malloc_before=%d malloc_after=%d\n",
+                 enabled_after, buf_after, free_before, free_after, malloc_before, malloc_after);
+        lv_edmac_log_line(lf, line);
+        FIO_CloseFile(lf);
+    }
+
+    if (enabled && dma_addr)
+    {
+        NotifyBox(4000, "5-Frame raw_lv OK\nfree:%d->%d w0:%08x/%08x",
+                  free_before, free_after, f_w0[0], f_w0[4]);
+    }
+    else
+    {
+        NotifyBox(3000, "5-Frame raw_lv FAILED\nenabled=%d free:%d->%d",
+                  enabled, free_before, free_after);
+    }
+}
 #endif
 
 static MENU_UPDATE_FUNC(shuttercount_display)
@@ -1522,6 +1647,12 @@ static struct menu_entry debug_menus[] = {
                 .priv = lv_dump_one_raw_task,
                 .select = run_in_separate_task,
                 .help = "Capture 1 2096x1164 .mmr frame via EDMAC ch3 to B:/ML/LOGS/lv_raw.mmr.",
+            },
+            {
+                .name = "Test 5-Frame raw_lv",
+                .priv = raw_lv_burst_test_task,
+                .select = run_in_separate_task,
+                .help = "Test 5-frame raw_lv_vsync burst via raw.c and log to B:/ML/LOGS/raw_lv_burst.txt.",
             },
             MENU_EOL
         },
