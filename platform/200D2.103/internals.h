@@ -26,10 +26,11 @@
 /** DIGIC 8 uses signed Code768 exposure units (768 units/stop) for Tv/Av (2B) and ISO (4B) */
 #define CONFIG_EXPO_CODE768
 
-/** Enable StateObject hooks (EVF_STATE at 0x8640) */
+/** Enable StateObject hooks (EVF_STATE at 0x8640) & readout-done sync (input 5, state 5) */
 #define CONFIG_STATE_OBJECT_HOOKS
+#define CONFIG_EVF_STATE_SYNC
 
-/** Stage 7 prep: DIGIC 8 EDMAC 77-channel table (0xE103D860); keep MEMCPY/RAW off until verified */
+/** Stage 7: DIGIC 8 EDMAC 77-channel table (0xE103D860); raw_lv uses Mem1Path ch3 */
 #define CONFIG_EDMAC_NUM_CHANNELS   77
 
 #endif /* _PLATFORM_INTERNALS_H_ */

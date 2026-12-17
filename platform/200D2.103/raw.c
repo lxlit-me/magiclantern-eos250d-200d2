@@ -10,6 +10,8 @@
 #include "raw.h"
 #include "edmac.h"
 #include "property.h"
+#include "bmp.h"
+#include "vram.h"
 
 extern int RscMgr_AllocMemSuite15_d8(uint32_t size, void (*cbr)(void **dst_ptr, struct memSuite *suite), struct memSuite **dst_ptr, uint32_t msg_id);
 extern void RscMgr_FreeMemSuiteUnlock_d8(struct memSuite *suite, void (*cbr)(void *), void *ctx);
@@ -19,6 +21,7 @@ extern void edmac_set_addr(uint32_t channel, uint32_t addr);
 extern void edmac_set_size_d8(uint32_t channel, const void *d8_info_0x3c);
 extern void _StartEDmac(uint32_t channel, uint32_t flags);
 extern void edmac_set_pack_d8(uint32_t channel, const void *cfg_5bytes);
+extern void _RegisterEDmacCompleteCBR(uint32_t channel, void (*cbr)(void *), void *ctx);
 
 extern void Mem1Path_SIO1_Reset_d8(void);
 extern void Mem1Path_SIO1_Start_d8(uint32_t arg);
@@ -75,7 +78,13 @@ static struct memSuite *raw_lv_suite = 0;
 static uint32_t raw_lv_dma_addr = 0;
 static void * volatile raw_lv_redirect_buf = 0;
 static volatile int raw_lv_active = 0;
+static volatile uint32_t raw_lv_vsync_count = 0;
 static int raw_lv_req_count = 0;
+
+static int preview_rect_x = RAW_LV_ACTIVE_X;
+static int preview_rect_y = RAW_LV_ACTIVE_Y;
+static int preview_rect_w = RAW_LV_ACTIVE_WIDTH;
+static int preview_rect_h = RAW_LV_ACTIVE_HEIGHT;
 
 static void raw_lv_ensure_sems(void)
 {
@@ -88,6 +97,14 @@ static void raw_lv_ensure_sems(void)
         raw_lv_rsc_sem = create_named_semaphore("raw_lv_rsc", SEM_CREATE_LOCKED);
     }
 }
+
+uint32_t raw_lv_get_vsync_count(void)
+{
+    return raw_lv_vsync_count;
+}
+
+void raw_lv_arm_frame(uint32_t dma_addr);
+void raw_lv_disarm_frame(void);
 
 static void raw_lv_rsc_cbr(void **dst_ptr, struct memSuite *suite)
 {
@@ -157,6 +174,16 @@ static void raw_lv_trigger_frame(uint32_t dma_addr)
     Mem1Path_SIO2_Start_d8(m08);
 }
 
+void raw_lv_arm_frame(uint32_t dma_addr)
+{
+    raw_lv_trigger_frame(dma_addr);
+}
+
+void raw_lv_disarm_frame(void)
+{
+    raw_lv_stop_hw();
+}
+
 static void raw_lv_free_suite(void)
 {
     if (raw_lv_suite)
@@ -205,6 +232,62 @@ static int raw_lv_alloc_suite(uint32_t req_bytes)
     return 1;
 }
 
+void raw_set_preview_rect(int x, int y, int w, int h, int obey_info_bars)
+{
+    preview_rect_x = x;
+    preview_rect_y = y;
+    preview_rect_w = w;
+    preview_rect_h = h;
+
+    int top_margin = obey_info_bars ? 38 : 0;
+    int bottom_margin = obey_info_bars ? 38 : 0;
+    int lv_dx = BM2LV_DX(os.x_ex);
+    int lv_dy = BM2LV_DY(os.y_ex - top_margin - bottom_margin);
+    if (lv_dx > 0 && lv_dy > 0)
+    {
+        lv2raw.sx = (1024 * w) / lv_dx;
+        lv2raw.sy = (1024 * h) / lv_dy;
+        int x0_lv = BM2LV_X(os.x0);
+        int y0_lv = BM2LV_Y(os.y0 + top_margin);
+        lv2raw.tx = x - LV2RAW_DX(x0_lv);
+        lv2raw.ty = y - LV2RAW_DY(y0_lv);
+    }
+}
+
+void raw_force_aspect_ratio(int rx, int ry)
+{
+    if (rx == 0) rx = raw_capture_info.binning_x + raw_capture_info.skipping_x;
+    if (ry == 0) ry = raw_capture_info.binning_y + raw_capture_info.skipping_y;
+    if (rx <= 0 || ry <= 0 || lv2raw.sx <= 0 || lv2raw.sy <= 0)
+    {
+        return;
+    }
+
+    if (lv2raw.sy * ry < lv2raw.sx * rx)
+    {
+        lv2raw.sy = lv2raw.sx * rx / ry;
+        int height = RAW2LV_DY(preview_rect_h);
+        int offset = (BM2LV_DY(os.y_ex) - height) / 2;
+        lv2raw.ty = preview_rect_y - LV2RAW_DY(os.y0) - LV2RAW_DY(offset);
+    }
+    else if (lv2raw.sx * rx < lv2raw.sy * ry)
+    {
+        lv2raw.sx = lv2raw.sy * ry / rx;
+        int width = RAW2LV_DX(preview_rect_w);
+        int offset = (vram_lv.width - width) / 2;
+        lv2raw.tx = preview_rect_x - LV2RAW_DX(os.x0) - LV2RAW_DX(offset);
+    }
+}
+
+void FAST raw_preview_fast_ex(void *raw_buffer, void *lv_buffer, int y1, int y2, int quality)
+{
+    (void)raw_buffer;
+    (void)lv_buffer;
+    (void)y1;
+    (void)y2;
+    (void)quality;
+}
+
 void raw_set_geometry(int width, int height, int skip_left, int skip_right, int skip_top, int skip_bottom)
 {
     skip_left &= ~1;
@@ -224,6 +307,7 @@ void raw_set_geometry(int width, int height, int skip_left, int skip_right, int 
     raw_info.jpeg.y = 0;
     raw_info.jpeg.width = width - skip_left - skip_right;
     raw_info.jpeg.height = height - skip_top - skip_bottom;
+    raw_set_preview_rect(skip_left, skip_top, raw_info.jpeg.width, raw_info.jpeg.height, 0);
 }
 
 int raw_update_params(void)
@@ -336,18 +420,8 @@ int raw_lv_settings_still_valid(void)
 
 void FAST raw_lv_vsync(void)
 {
-    if (!lv || !raw_lv_active)
-    {
-        raw_lv_redirect_buf = 0;
-        return;
-    }
-
-    uint32_t target = raw_lv_redirect_buf ? (uint32_t)(uintptr_t)raw_lv_redirect_buf : raw_lv_dma_addr;
-    raw_lv_redirect_buf = 0;
-    if (target)
-    {
-        raw_lv_trigger_frame(target);
-    }
+    /* Strictly lightweight in EvfCapState / vsync_func() context: no EDMAC/SIO/semaphore calls */
+    raw_lv_vsync_count++;
 }
 
 void raw_set_dirty(void)

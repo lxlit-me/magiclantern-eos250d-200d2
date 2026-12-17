@@ -36,6 +36,9 @@
 #define FEATURE_REC_NOTIFY
 #define FEATURE_REC_INDICATOR
 
+/* Stage 7: LiveView RAW engine (EVF_STATE + Mem1Path ch3 + RscMgr Mem ID 15) */
+#define CONFIG_RAW_LIVEVIEW
+
 #undef CONFIG_HELLO_WORLD
 #undef CONFIG_ADDITIONAL_VERSION
 #undef CONFIG_CRASH_LOG

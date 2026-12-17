@@ -91,7 +91,7 @@ static void FAST vsync_func() // called once per frame.. in theory :)
     module_exec_cbr(CBR_VSYNC);
     #endif
     
-    #ifdef CONFIG_EDMAC_RAW_SLURP
+    #if defined(CONFIG_EDMAC_RAW_SLURP) || (defined(CONFIG_200D2) && defined(CONFIG_RAW_LIVEVIEW))
     raw_lv_vsync();
     #endif
 

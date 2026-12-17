@@ -1066,6 +1066,20 @@ static void lv_dump_one_raw_task(void *priv, int unused)
               (written == (int)raw_size) ? "OK" : "ERR", (int)elapsed_ms, w0, ptr_cur);
 }
 
+extern uint32_t raw_lv_get_vsync_count(void);
+extern void raw_lv_arm_frame(uint32_t dma_addr);
+extern void raw_lv_disarm_frame(void);
+
+static void raw_lv_burst_ckpt(const char *line)
+{
+    FILE *lf = FIO_CreateFileOrAppend("ML/LOGS/raw_lv_burst.txt");
+    if (lf)
+    {
+        lv_edmac_log_line(lf, line);
+        FIO_CloseFile(lf);
+    }
+}
+
 static void raw_lv_burst_test_task(void *priv, int unused)
 {
     (void)priv;
@@ -1077,20 +1091,31 @@ static void raw_lv_burst_test_task(void *priv, int unused)
         return;
     }
 
+    FIO_CreateDirectory("ML/LOGS");
+    FIO_RemoveFile("ML/LOGS/raw_lv_burst.txt");
+
     int free_before = GetFreeMemForAllocateMemory();
     int malloc_before = GetFreeMemForMalloc();
+    uint32_t v_init = raw_lv_get_vsync_count();
+
+    char line[256];
+    snprintf(line, sizeof(line),
+             "[STEP 1] pre raw_lv_request lv=%d vsync=%d alloc_free=%d malloc=%d\n",
+             lv, (int)v_init, free_before, malloc_before);
+    raw_lv_burst_ckpt(line);
 
     raw_lv_request();
 
     int enabled = raw_lv_enabled();
     uint32_t dma_addr = raw_info.buffer ? (uint32_t)(uintptr_t)UNCACHEABLE(raw_info.buffer) : 0U;
+    uint32_t v_post = raw_lv_get_vsync_count();
+    snprintf(line, sizeof(line),
+             "[STEP 2] post raw_lv_request enabled=%d dma=%08x buf=%08x w=%d h=%d size=%d vsync=%d\n",
+             enabled, dma_addr, (uint32_t)(uintptr_t)raw_info.buffer,
+             (int)raw_info.width, (int)raw_info.height, (int)raw_info.frame_size, (int)v_post);
+    raw_lv_burst_ckpt(line);
 
-    uint32_t f_elapsed[5] = {0};
-    uint32_t f_c4_max[5] = {0};
-    uint32_t f_c4_after[5] = {0};
-    uint32_t f_ptr[5] = {0};
     uint32_t f_w0[5] = {0};
-    uint32_t f_wmid[5] = {0};
 
     if (enabled && dma_addr)
     {
@@ -1099,6 +1124,20 @@ static void raw_lv_burst_test_task(void *priv, int unused)
 
         for (int f = 0; f < 5; f++)
         {
+            uint32_t vs0 = raw_lv_get_vsync_count();
+            uint32_t vt0 = (uint32_t)get_ms_clock();
+            while (raw_lv_get_vsync_count() == vs0 && ((uint32_t)get_ms_clock() - vt0) < 200U)
+            {
+                msleep(1);
+            }
+            uint32_t vs1 = raw_lv_get_vsync_count();
+            uint32_t wait_ms = (uint32_t)get_ms_clock() - vt0;
+
+            snprintf(line, sizeof(line),
+                     "[STEP 3a] frame=%d pre-trigger vsync=%d->%d wait_ms=%d\n",
+                     f, (int)vs0, (int)vs1, (int)wait_ms);
+            raw_lv_burst_ckpt(line);
+
             uncached[0] = 0U;
             if (mid_idx)
             {
@@ -1106,7 +1145,7 @@ static void raw_lv_burst_test_task(void *priv, int unused)
             }
 
             uint32_t t0 = (uint32_t)get_ms_clock();
-            raw_lv_vsync();
+            raw_lv_arm_frame(dma_addr);
 
             uint32_t c4_cur = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
             uint32_t c4_max = c4_cur;
@@ -1125,23 +1164,22 @@ static void raw_lv_burst_test_task(void *priv, int unused)
             }
             uint32_t elapsed_ms = (uint32_t)get_ms_clock() - t0;
 
-            Mem1Path_SIO1_Reset_d8();
-            Mem1Path_SIO2_Reset_d8();
-            AbortEDmac(RAW_LV_EDMAC_CHANNEL);
+            raw_lv_disarm_frame();
 
-            f_elapsed[f] = elapsed_ms;
-            f_c4_max[f] = c4_max;
-            f_c4_after[f] = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
-            f_ptr[f] = ptr_cur;
-            f_w0[f] = uncached[0];
-            f_wmid[f] = mid_idx ? uncached[mid_idx] : 0U;
+            uint32_t c4_after = *(volatile uint32_t *)(RAW_LV_EDMAC_CHANNEL_ADDR + 0xC4U);
+            uint32_t w0 = uncached[0];
+            uint32_t wmid = mid_idx ? uncached[mid_idx] : 0U;
+            f_w0[f] = w0;
 
-            if (f < 4)
-            {
-                msleep(40);
-            }
+            snprintf(line, sizeof(line),
+                     "[STEP 3b] frame=%d elapsed_ms=%d c4_max=%08x c4_after=%08x ptr=%08x w0=%08x wmid=%08x vsync=%d\n",
+                     f, (int)elapsed_ms, c4_max, c4_after, ptr_cur, w0, wmid, (int)raw_lv_get_vsync_count());
+            raw_lv_burst_ckpt(line);
         }
     }
+
+    snprintf(line, sizeof(line), "[STEP 4a] pre raw_lv_release vsync=%d\n", (int)raw_lv_get_vsync_count());
+    raw_lv_burst_ckpt(line);
 
     raw_lv_release();
 
@@ -1150,34 +1188,10 @@ static void raw_lv_burst_test_task(void *priv, int unused)
     int free_after = GetFreeMemForAllocateMemory();
     int malloc_after = GetFreeMemForMalloc();
 
-    FIO_CreateDirectory("ML/LOGS");
-    FILE *lf = FIO_CreateFile("ML/LOGS/raw_lv_burst.txt");
-    if (lf)
-    {
-        char line[256];
-        snprintf(line, sizeof(line),
-                 "raw_lv_burst enabled=%d dma=%08x w=%d h=%d pitch=%d size=%d\n",
-                 enabled, dma_addr, (int)raw_info.width, (int)raw_info.height,
-                 (int)raw_info.pitch, (int)raw_info.frame_size);
-        lv_edmac_log_line(lf, line);
-
-        if (enabled && dma_addr)
-        {
-            for (int f = 0; f < 5; f++)
-            {
-                snprintf(line, sizeof(line),
-                         "frame=%d elapsed_ms=%d c4_max=%08x c4_after=%08x ptr=%08x w0=%08x wmid=%08x\n",
-                         f, (int)f_elapsed[f], f_c4_max[f], f_c4_after[f], f_ptr[f], f_w0[f], f_wmid[f]);
-                lv_edmac_log_line(lf, line);
-            }
-        }
-
-        snprintf(line, sizeof(line),
-                 "teardown enabled=%d buf=%08x alloc_free_before=%d alloc_free_after=%d malloc_before=%d malloc_after=%d\n",
-                 enabled_after, buf_after, free_before, free_after, malloc_before, malloc_after);
-        lv_edmac_log_line(lf, line);
-        FIO_CloseFile(lf);
-    }
+    snprintf(line, sizeof(line),
+             "[STEP 4b] post raw_lv_release enabled=%d buf=%08x alloc_free=%d->%d malloc=%d->%d\n",
+             enabled_after, buf_after, free_before, free_after, malloc_before, malloc_after);
+    raw_lv_burst_ckpt(line);
 
     if (enabled && dma_addr)
     {
